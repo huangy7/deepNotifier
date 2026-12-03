@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::config::schema::{default_cli_tools, AppConfig};
+use crate::config::schema::{default_cli_tools, AppConfig, NotificationMode, PollEndpoint};
 
 /// Compile-time embedded default config (DEEPNOTIFIER_DEFAULT_CONFIG at build
 /// time; empty when unset). Written by build.rs into OUT_DIR.
@@ -21,26 +21,107 @@ pub fn embedded_default() -> AppConfig {
         return AppConfig::default();
     }
     match parse_embedded(content) {
-        Ok(config) => {
+        Ok(mut config) => {
             tracing::info!("Using build-time embedded default config");
+            migrate_notification_mode(&mut config);
+            migrate_legacy_todo(&mut config);
             config
         }
         Err(e) => {
             // build.rs already rejects invalid TOML, so this is defense in depth
-            tracing::warn!("Embedded default config failed to parse: {}, using defaults", e);
+            tracing::warn!(
+                "Embedded default config failed to parse: {}, using defaults",
+                e
+            );
             AppConfig::default()
         }
     }
 }
 
 /// Append CLI tools introduced after the user's config was persisted, so new
-/// entries (e.g. "kimi") show up without resetting existing settings.
+/// entries (e.g. "workbuddy") show up without resetting existing settings.
 fn merge_new_cli_tools(config: &mut AppConfig) {
     for tool in default_cli_tools() {
         if !config.hook.cli_tools.iter().any(|t| t.id == tool.id) {
             config.hook.cli_tools.push(tool);
         }
     }
+}
+
+fn migrate_notification_mode(config: &mut AppConfig) -> bool {
+    let Some(mode) = config.general.mode.take() else {
+        return false;
+    };
+    match mode {
+        NotificationMode::Push => {
+            config.webhook.enabled = true;
+            config.poll.enabled = false;
+        }
+        NotificationMode::Pull => {
+            config.webhook.enabled = false;
+            config.poll.enabled = true;
+        }
+        NotificationMode::Both => {
+            config.webhook.enabled = true;
+            config.poll.enabled = true;
+        }
+    }
+    true
+}
+
+fn migrate_legacy_todo(config: &mut AppConfig) -> bool {
+    let pull_was_enabled = config.todo.pull_enabled;
+    let legacy_endpoints = std::mem::take(&mut config.todo.pull_endpoints);
+    let had_pull_config = pull_was_enabled || !legacy_endpoints.is_empty();
+    if !had_pull_config && !config.todo.push_enabled {
+        return false;
+    }
+
+    let mut changed = false;
+    if had_pull_config {
+        changed = true;
+        config.todo.pull_enabled = false;
+        config.poll.enabled |= pull_was_enabled;
+        for endpoint in legacy_endpoints {
+            if config
+                .poll
+                .endpoints
+                .iter()
+                .any(|existing| existing.url == endpoint.url && existing.method == endpoint.method)
+            {
+                continue;
+            }
+            let id = if config
+                .poll
+                .endpoints
+                .iter()
+                .any(|existing| existing.id == endpoint.id)
+            {
+                uuid::Uuid::new_v4().to_string()
+            } else {
+                endpoint.id
+            };
+            config.poll.endpoints.push(PollEndpoint {
+                id,
+                name: endpoint.name,
+                url: endpoint.url,
+                interval_secs: endpoint.interval_secs,
+                timeout_secs: 30,
+                method: endpoint.method,
+                headers: endpoint.headers,
+                body: endpoint.body,
+                enabled: endpoint.enabled,
+            });
+        }
+    }
+
+    if config.todo.push_enabled {
+        if !config.webhook.enabled {
+            config.webhook.enabled = true;
+            changed = true;
+        }
+    }
+    changed
 }
 
 pub fn load_or_create(config_dir: &Path) -> AppConfig {
@@ -51,6 +132,10 @@ pub fn load_or_create(config_dir: &Path) -> AppConfig {
                 Ok(mut config) => {
                     tracing::info!("Loaded config from {}", config_path.display());
                     merge_new_cli_tools(&mut config);
+                    let mode_migrated = migrate_notification_mode(&mut config);
+                    if migrate_legacy_todo(&mut config) || mode_migrated {
+                        save(config_dir, &config);
+                    }
                     return config;
                 }
                 Err(e) => {
@@ -124,7 +209,69 @@ max_history = 100
         // Missing sections/fields fall back to defaults.
         assert_eq!(config.hook.approval_timeout_secs, 120);
         assert_eq!(config.todo.push_port, 3928);
+        assert!(config.todo.auto_add);
+        assert!(!config.notification.tts_enabled);
+        assert_eq!(
+            config.notification.tts_engine,
+            crate::config::schema::TtsEngine::System
+        );
         assert_eq!(config.marquee.tracks, 2);
+        assert!(config.hook.reminder_states.is_empty());
+    }
+
+    #[test]
+    fn legacy_notification_mode_migrates_to_source_switches_once() {
+        for (mode, webhook, poll) in [
+            (NotificationMode::Push, true, false),
+            (NotificationMode::Pull, false, true),
+            (NotificationMode::Both, true, true),
+        ] {
+            let mut config = AppConfig::default();
+            config.general.mode = Some(mode);
+            assert!(migrate_notification_mode(&mut config));
+            assert_eq!(config.webhook.enabled, webhook);
+            assert_eq!(config.poll.enabled, poll);
+            assert!(config.general.mode.is_none());
+            assert!(!migrate_notification_mode(&mut config));
+        }
+        let config = AppConfig::default();
+        let encoded = toml::to_string_pretty(&config).expect("serialize config");
+        assert!(!encoded.contains("mode ="));
+    }
+
+    #[test]
+    fn legacy_todo_sources_migrate_to_notification_sources() {
+        use crate::config::schema::{HttpMethod, TodoPullEndpoint};
+        use std::collections::HashMap;
+
+        let mut config = AppConfig::default();
+        config.todo.pull_enabled = true;
+        config.todo.pull_endpoints = vec![TodoPullEndpoint {
+            id: "legacy-tasks".into(),
+            name: "Legacy tasks".into(),
+            enabled: true,
+            url: "https://example.com/todos".into(),
+            interval_secs: 120,
+            method: HttpMethod::POST,
+            headers: HashMap::from([("Authorization".into(), "Bearer token".into())]),
+            body: Some("{\"scope\":\"mine\"}".into()),
+        }];
+        config.todo.push_enabled = true;
+
+        assert!(migrate_legacy_todo(&mut config));
+        assert!(config.poll.enabled);
+        assert!(config.webhook.enabled);
+        assert!(!config.todo.pull_enabled);
+        assert!(config.todo.pull_endpoints.is_empty());
+        assert_eq!(config.poll.endpoints.len(), 1);
+        let endpoint = &config.poll.endpoints[0];
+        assert_eq!(endpoint.id, "legacy-tasks");
+        assert_eq!(endpoint.method, HttpMethod::POST);
+        assert_eq!(endpoint.interval_secs, 120);
+        assert_eq!(endpoint.timeout_secs, 30);
+        assert_eq!(endpoint.body.as_deref(), Some("{\"scope\":\"mine\"}"));
+        assert!(config.todo.push_enabled);
+        assert!(!migrate_legacy_todo(&mut config));
     }
 
     #[test]
@@ -141,12 +288,54 @@ push_port = 4000
         )
         .expect("partial embedded config must parse");
         assert_eq!(config.server.server_url, "https://alert.example.com");
+        assert_eq!(config.server.auth_method, Default::default());
         assert!(config.todo.pull_enabled);
         assert_eq!(config.todo.push_port, 4000);
         // Untouched fields keep their defaults
         assert_eq!(config.hook.approval_timeout_secs, 120);
         assert_eq!(config.marquee.tracks, 2);
-        assert!(!config.general.run_on_startup || config.general.run_on_startup); // no panic
+        assert!(!config.general.run_on_startup || config.general.run_on_startup);
+        // no panic
+    }
+
+    #[test]
+    fn cli_reminder_state_roundtrips_through_toml() {
+        let mut config = AppConfig::default();
+        config.hook.reminder_states.insert(
+            "kimi".into(),
+            crate::config::schema::CliReminderState {
+                notified: true,
+                never_remind: false,
+                snoozed_until: Some(chrono::Utc::now()),
+            },
+        );
+        let encoded = toml::to_string_pretty(&config).expect("serialize reminder state");
+        let decoded: AppConfig = toml::from_str(&encoded).expect("deserialize reminder state");
+        let state = &decoded.hook.reminder_states["kimi"];
+        assert!(state.notified);
+        assert!(!state.never_remind);
+        assert!(state.snoozed_until.is_some());
+    }
+
+    #[test]
+    fn existing_config_gains_new_tools_without_resetting_tool_preferences() {
+        let mut config = AppConfig::default();
+        config
+            .hook
+            .cli_tools
+            .retain(|tool| !matches!(tool.id.as_str(), "workbuddy" | "antigravity"));
+        config.hook.cli_tools[0].enabled = true;
+
+        merge_new_cli_tools(&mut config);
+
+        assert!(config.hook.cli_tools[0].enabled);
+        for id in ["workbuddy", "antigravity"] {
+            assert!(config
+                .hook
+                .cli_tools
+                .iter()
+                .any(|tool| tool.id == id && !tool.enabled));
+        }
     }
 
     #[test]
@@ -158,4 +347,3 @@ push_port = 4000
         assert!(parse_embedded("[not valid").is_err());
     }
 }
-

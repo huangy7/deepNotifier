@@ -1,15 +1,52 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
 use crate::notifier::dispatcher::NotificationEvent;
 
 pub struct NotificationHistory {
+    path: PathBuf,
     events: Vec<NotificationEvent>,
     max_size: usize,
 }
 
 impl NotificationHistory {
-    pub fn new(max_size: usize) -> Self {
-        Self {
-            events: Vec::with_capacity(max_size),
-            max_size,
+    pub fn load(config_dir: &Path, max_size: usize) -> Self {
+        let path = config_dir.join("history.json");
+        let events = match fs::read_to_string(&path) {
+            Ok(content) => match serde_json::from_str(&content) {
+                Ok(events) => events,
+                Err(error) => {
+                    tracing::warn!("Failed to parse notification history: {}", error);
+                    Vec::new()
+                }
+            },
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                tracing::warn!("Failed to read notification history: {}", error);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        };
+        let mut history = Self {
+            path,
+            events,
+            max_size: max_size.max(1),
+        };
+        if history.events.len() > history.max_size {
+            let excess = history.events.len() - history.max_size;
+            history.events.drain(..excess);
+            history.save();
+        }
+        history
+    }
+
+    fn save(&self) {
+        match serde_json::to_string(&self.events) {
+            Ok(json) => {
+                if let Err(error) = fs::write(&self.path, json) {
+                    tracing::warn!("Failed to save notification history: {}", error);
+                }
+            }
+            Err(error) => tracing::warn!("Failed to serialize notification history: {}", error),
         }
     }
 
@@ -18,6 +55,16 @@ impl NotificationHistory {
             self.events.remove(0);
         }
         self.events.push(event);
+        self.save();
+    }
+
+    pub fn set_max_size(&mut self, max_size: usize) {
+        self.max_size = max_size.max(1);
+        if self.events.len() > self.max_size {
+            let excess = self.events.len() - self.max_size;
+            self.events.drain(..excess);
+            self.save();
+        }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &NotificationEvent> {
@@ -30,6 +77,7 @@ impl NotificationHistory {
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.save();
     }
 
     pub fn len(&self) -> usize {
@@ -38,5 +86,73 @@ impl NotificationHistory {
 
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notifier::dispatcher::{NotificationSource, Severity};
+
+    fn event(id: &str) -> NotificationEvent {
+        NotificationEvent {
+            id: id.into(),
+            source: NotificationSource::Custom,
+            event_type: "test".into(),
+            title: format!("Notification {id}"),
+            body: "Body".into(),
+            severity: Severity::Info,
+            timestamp: chrono::Local::now(),
+            raw_payload: None,
+            url: None,
+            pid: None,
+            todo: None,
+        }
+    }
+
+    fn config_dir(test: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "deepnotifier-history-{test}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn history_survives_reload_and_clear_is_persisted() {
+        let dir = config_dir("reload");
+        let mut history = NotificationHistory::load(&dir, 2);
+        history.push(event("one"));
+        history.push(event("two"));
+        history.push(event("three"));
+        assert_eq!(history.len(), 2);
+        drop(history);
+
+        let mut restored = NotificationHistory::load(&dir, 2);
+        let ids: Vec<_> = restored.iter().map(|event| event.id.as_str()).collect();
+        assert_eq!(ids, ["three", "two"]);
+        restored.clear();
+        assert!(restored.is_empty());
+        drop(restored);
+
+        assert!(NotificationHistory::load(&dir, 2).is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reducing_limit_persists_only_the_newest_events() {
+        let dir = config_dir("limit");
+        let mut history = NotificationHistory::load(&dir, 3);
+        for id in ["one", "two", "three"] {
+            history.push(event(id));
+        }
+        history.set_max_size(1);
+        drop(history);
+
+        let restored = NotificationHistory::load(&dir, 3);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored.iter().next().unwrap().id, "three");
+        fs::remove_dir_all(dir).ok();
     }
 }

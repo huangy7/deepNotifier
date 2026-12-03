@@ -33,10 +33,7 @@ pub async fn list_sounds(state: State<'_, AppState>) -> Result<Vec<String>, Stri
 }
 
 #[tauri::command]
-pub async fn import_sound(
-    state: State<'_, AppState>,
-    path: String,
-) -> Result<String, String> {
+pub async fn import_sound(state: State<'_, AppState>, path: String) -> Result<String, String> {
     let sounds_dir = state.config_dir.join("sounds");
     std::fs::create_dir_all(&sounds_dir).map_err(|e| e.to_string())?;
 

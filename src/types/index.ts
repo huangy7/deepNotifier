@@ -1,11 +1,40 @@
-export type NotificationMode = "Push" | "Pull" | "Both";
 export type HttpMethod = "GET" | "POST";
 export type WeekDay = "Mon" | "Tue" | "Wed" | "Thu" | "Fri" | "Sat" | "Sun";
 export type Severity = "Info" | "Warning" | "Critical";
 export type TimerMode = "countdown" | "pomodoro";
 export type TimerStatus = "idle" | "running" | "paused" | "completed";
+export type TtsEngine = "system" | "kokoro";
+
+export interface AppInfo {
+  version: string;
+}
+
+export interface KokoroPackageStatus {
+  installed: boolean;
+  downloading: boolean;
+  installing: boolean;
+  downloaded_bytes: number;
+  total_bytes: number;
+  error: string | null;
+}
 export type PomodoroPhase = "work" | "short_break" | "long_break";
 export type MarqueePosition = "Top" | "Bottom";
+export type MarqueeStyle =
+  | "neon"
+  | "cream"
+  | "minimal"
+  | "game"
+  | "chinese"
+  | "playful"
+  | "pixel"
+  | "glass"
+  | "newspaper"
+  | "botanical"
+  | "industrial"
+  | "starry"
+  | "ink"
+  | "azure"
+  | "moonwindow";
 
 export type NotificationSource =
   | "GitHub"
@@ -41,7 +70,6 @@ export interface DndSchedule {
 
 export interface GeneralConfig {
   language: string;
-  mode: NotificationMode;
   run_on_startup: boolean;
   minimize_to_tray: boolean;
   close_to_tray: boolean;
@@ -69,6 +97,8 @@ export interface NotificationConfig {
   sound_enabled: boolean;
   sound_file: string;
   sound_volume: number;
+  tts_enabled: boolean;
+  tts_engine: TtsEngine;
   marquee_enabled: boolean;
   tray_enabled: boolean;
   max_history: number;
@@ -94,13 +124,12 @@ export interface TimerConfig {
 }
 
 export interface MarqueeConfig {
+  style: MarqueeStyle;
   position: MarqueePosition;
   speed: number;
   height: number;
   font_size: number;
   font_family: string;
-  icon_before: string;
-  icon_after: string;
   bg_color: string;
   text_color: string;
   opacity: number;
@@ -120,6 +149,7 @@ export interface TodoItem {
   due_date: string;
   created_at: string;
   source: TodoSource;
+  pomodoro_count: number;
 }
 
 export interface TodoTimerConfig {
@@ -141,6 +171,7 @@ export interface TodoPullEndpoint {
 }
 
 export interface TodoConfig {
+  auto_add: boolean;
   pull_enabled: boolean;
   pull_endpoints: TodoPullEndpoint[];
   push_enabled: boolean;
@@ -157,20 +188,33 @@ export interface CliToolConfig {
   config_path?: string;
 }
 
+export interface CliReminderState {
+  notified: boolean;
+  never_remind: boolean;
+  snoozed_until: string | null;
+}
+
 export interface HookConfig {
   enabled: boolean;
   cli_tools: CliToolConfig[];
   approval_timeout_secs: number;
+  show_project_name: boolean;
+  show_prompt: boolean;
   // Shared hook notification settings
+  on_stop_popup: boolean;
   on_stop_sound: boolean;
   stop_sound_file: string;
   on_stop_marquee: boolean;
+  on_notification_popup: boolean;
   on_notification_sound: boolean;
   notification_sound_file: string;
   on_notification_marquee: boolean;
   approval_timeout_enabled: boolean;
+  approval_timeout_popup_enabled: boolean;
   approval_timeout_sound_enabled: boolean;
   approval_timeout_sound_file: string;
+  approval_timeout_marquee_enabled: boolean;
+  reminder_states: Record<string, CliReminderState>;
 }
 
 export interface CliStatus {
@@ -189,19 +233,26 @@ export interface HookInstallResult {
 
 export type ServerConnState = "offline" | "connecting" | "online";
 
+export type ServerAuthMethod = "token" | "basic";
+
 export interface ServerConfig {
   server_url: string;
   api_token: string;
+  auth_method: ServerAuthMethod;
   device_id: string;
   ws_token: string;
   push_token: string;
   auto_connect: boolean;
+  username: string;
+  display_name: string;
 }
 
 export interface ServerStatus {
   state: ServerConnState;
   server_url: string;
   device_id: string;
+  username: string;
+  display_name: string;
   last_error: string | null;
 }
 
@@ -218,6 +269,13 @@ export interface AppConfig {
   server: ServerConfig;
 }
 
+export interface TodoEvent {
+  id: string;
+  text: string;
+  due_date: string;
+  completed?: boolean;
+}
+
 export interface NotificationEvent {
   id: string;
   source: NotificationSource;
@@ -228,6 +286,7 @@ export interface NotificationEvent {
   timestamp: string;
   raw_payload?: unknown;
   url?: string;
+  todo?: TodoEvent;
 }
 
 export interface TimerState {
@@ -238,4 +297,6 @@ export interface TimerState {
   pomodoro_round: number;
   pomodoro_phase?: PomodoroPhase;
   started_at?: string;
+  phase_ends_at?: string;
+  current_task_id?: string;
 }

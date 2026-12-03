@@ -1,12 +1,11 @@
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
 import { Pause, Play, Square, Plus } from "lucide-react";
 import { useTimer } from "@/hooks/useTimer";
 import { useTodos } from "@/hooks/useTodos";
-import { usePomodoroCounts } from "@/hooks/usePomodoroCounts";
 import { useTodoTimerConfigs } from "@/hooks/useTodoTimerConfigs";
 import { useConfig } from "@/hooks/useConfig";
 import { useI18n } from "@/i18n";
-import { onEvent } from "@/lib/tauri";
+import { api } from "@/lib/tauri";
 import { TodoList } from "@/components/timer/TodoList";
 import { TodoDialog } from "@/components/timer/TodoDialog";
 import { Button } from "@/components/ui/Button";
@@ -27,35 +26,38 @@ export function PomodoroPage() {
   const t = useI18n();
   const timer = useTimer();
   const { todos, add, toggle, remove, filterByDate } = useTodos();
-  const pomodoroCounts = usePomodoroCounts();
   const { config: globalConfig } = useConfig();
-  const { setConfig, getConfig } = useTodoTimerConfigs();
+  const { setConfig, removeConfig, getConfig } = useTodoTimerConfigs();
 
   const [dateFilter, setDateFilter] = useState<"all" | "today" | "week">("all");
-  const [currentTaskId, setCurrentTaskId] = useState<string | undefined>();
+  const [startingTaskId, setStartingTaskId] = useState<string>();
+  const [actionError, setActionError] = useState("");
   const [dialog, setDialog] = useState<DialogState>(null);
 
-  // Subscribe once; read the latest task id / increment through refs so the
-  // listener isn't torn down and re-registered on every render.
-  const currentTaskIdRef = useRef(currentTaskId);
-  currentTaskIdRef.current = currentTaskId;
-  const incrementRef = useRef(pomodoroCounts.increment);
-  incrementRef.current = pomodoroCounts.increment;
+  const currentTaskId = timer.timer.current_task_id;
 
   useEffect(() => {
-    const unlisten = onEvent<void>("pomodoro-work-completed", () => {
-      const id = currentTaskIdRef.current;
-      if (id) {
-        incrementRef.current(id);
-      }
-    });
-    return () => { unlisten.then((fn) => fn()); };
+    const storageKey = "deepnotifier-pomodoro-counts";
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return;
+    try {
+      const legacy = JSON.parse(raw) as Record<string, unknown>;
+      const counts = Object.fromEntries(
+        Object.entries(legacy)
+          .filter(([, value]) => typeof value === "number" && Number.isInteger(value) && value >= 0)
+          .map(([id, value]) => [id, Math.min(4_294_967_295, value as number)]),
+      );
+      api.importPomodoroCounts(counts)
+        .then(() => localStorage.removeItem(storageKey))
+        .catch((error) => setActionError(String(error)));
+    } catch {
+      localStorage.removeItem(storageKey);
+    }
   }, []);
 
   const filtered = filterByDate(todos, dateFilter);
-
   const currentTodo = currentTaskId
-    ? todos.find((td) => td.id === currentTaskId)
+    ? todos.find((todo) => todo.id === currentTaskId)
     : undefined;
 
   const defaultConfig: TodoTimerConfig = {
@@ -71,51 +73,72 @@ export function PomodoroPage() {
     timerCfg: TodoTimerConfig,
   ) => {
     if (dialog?.type === "edit") {
-      // Update only the per-task timer config; todo text can't be edited (text area disabled in edit mode)
       setConfig(dialog.taskId, timerCfg);
       setDialog(null);
     } else {
       const item = await add(text, dueDate);
-      if (item) {
-        setConfig(item.id, timerCfg);
-      }
+      if (item) setConfig(item.id, timerCfg);
       setDialog(null);
     }
   };
 
-  const handleStartPomodoro = (todoId: string) => {
-    setCurrentTaskId(todoId);
-    const tc = getConfig(todoId);
-    if (tc) {
-      timer.startPomodoro({
-        work_mins: tc.workMins,
-        short_break_mins: tc.shortBreakMins,
-        long_break_mins: tc.longBreakMins,
-        rounds: tc.rounds,
+  const handleStartPomodoro = async (todoId: string) => {
+    if (startingTaskId) return;
+    setStartingTaskId(todoId);
+    setActionError("");
+    try {
+      const config = getConfig(todoId);
+      await timer.startPomodoro({
+        work_mins: config?.workMins,
+        short_break_mins: config?.shortBreakMins,
+        long_break_mins: config?.longBreakMins,
+        rounds: config?.rounds,
+        todo_id: todoId,
       });
-    } else {
-      timer.startPomodoro();
+    } catch (error) {
+      setActionError(String(error));
+    } finally {
+      setStartingTaskId(undefined);
     }
   };
 
   const handlePauseResume = async () => {
-    if (timer.timer.status === "running") {
-      await timer.pause();
-    } else if (timer.timer.status === "paused") {
-      await timer.resume();
+    setActionError("");
+    try {
+      if (timer.timer.status === "running") {
+        await timer.pause();
+      } else if (timer.timer.status === "paused") {
+        await timer.resume();
+      }
+    } catch (error) {
+      setActionError(String(error));
     }
   };
 
   const handleStop = async () => {
-    await timer.stop();
-    setCurrentTaskId(undefined);
+    setActionError("");
+    try {
+      await timer.stop();
+    } catch (error) {
+      setActionError(String(error));
+    }
+  };
+
+  const handleRemove = async (todoId: string) => {
+    setActionError("");
+    try {
+      if (currentTaskId === todoId) await timer.stop();
+      await remove(todoId);
+      removeConfig(todoId);
+    } catch (error) {
+      setActionError(String(error));
+    }
   };
 
   const isRunning = timer.timer.status === "running";
   const isPaused = timer.timer.status === "paused";
-
   const editTarget = dialog?.type === "edit"
-    ? todos.find((td) => td.id === dialog.taskId)
+    ? todos.find((todo) => todo.id === dialog.taskId)
     : undefined;
 
   return (
@@ -134,7 +157,8 @@ export function PomodoroPage() {
         </Button>
       </header>
 
-      {/* Current task + pomodoro bar */}
+      {actionError && <p role="alert" className="text-xs text-red break-words">{actionError}</p>}
+
       {currentTaskId && timer.timer.status !== "idle" && (
         <div className="bg-accent-dim border border-accent/20 rounded-sm px-3 py-1.5 flex flex-wrap items-center gap-3">
           <span className="relative flex h-1.5 w-1.5 shrink-0">
@@ -153,14 +177,16 @@ export function PomodoroPage() {
             {formatTime(timer.timer.remaining_secs)}
           </span>
 
-          <button onClick={handlePauseResume}
+          <button
+            onClick={handlePauseResume}
             className="p-1 rounded-sm text-text-muted hover:text-accent hover:bg-accent-dim transition-colors"
             title={isPaused ? t.pomodoro.resume : t.pomodoro.pause}
           >
             {isPaused ? <Play size={14} /> : <Pause size={14} />}
           </button>
 
-          <button onClick={handleStop}
+          <button
+            onClick={handleStop}
             className="p-1 rounded-sm text-text-muted hover:text-tomato hover:bg-tomato-dim transition-colors"
             title={t.pomodoro.stop}
           >
@@ -169,7 +195,6 @@ export function PomodoroPage() {
         </div>
       )}
 
-      {/* Todo list */}
       <div className="flex-1 overflow-auto">
         <TodoList
           todos={filtered}
@@ -177,11 +202,12 @@ export function PomodoroPage() {
           onFilterChange={setDateFilter}
           onAdd={add}
           onToggle={toggle}
-          onRemove={remove}
+          onRemove={handleRemove}
           currentTaskId={currentTaskId}
           onStart={handleStartPomodoro}
+          startDisabled={startingTaskId !== undefined}
           onEditTask={(id) => setDialog({ type: "edit", taskId: id })}
-          getPomodoroCount={(id) => pomodoroCounts.get(id)}
+          getPomodoroCount={(id) => todos.find((todo) => todo.id === id)?.pomodoro_count ?? 0}
         />
       </div>
 

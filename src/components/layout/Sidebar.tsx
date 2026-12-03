@@ -2,26 +2,56 @@ import { NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
   ClipboardList,
-  History,
   Settings,
   ChevronRight,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/i18n";
+import { usePlatform } from "@/hooks/usePlatform";
 
 export function Sidebar() {
   const t = useI18n();
+  const { isMobile } = usePlatform();
 
   const navItems = [
     { to: "/", icon: LayoutDashboard, label: t.nav.dashboard },
     { to: "/pomodoro", icon: ClipboardList, label: t.nav.pomodoro },
-    { to: "/history", icon: History, label: t.nav.history },
     { to: "/settings", icon: Settings, label: t.nav.settings },
   ];
 
+  if (isMobile) {
+    return (
+      <nav
+        aria-label={t.app.title}
+        className="grid shrink-0 grid-cols-3 border-t border-border-subtle bg-white px-2 pt-1"
+        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
+      >
+        {navItems.map(({ to, icon: Icon, label }) => (
+          <NavLink
+            key={to}
+            to={to}
+            className={({ isActive }) =>
+              cn(
+                "flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-md px-2 py-1.5 text-[11px] font-medium",
+                isActive ? "text-accent" : "text-text-muted",
+              )
+            }
+          >
+            {({ isActive }) => (
+              <>
+                <Icon size={20} strokeWidth={isActive ? 2.2 : 1.8} />
+                <span>{label}</span>
+              </>
+            )}
+          </NavLink>
+        ))}
+      </nav>
+    );
+  }
+
   return (
-    <aside className="w-40 shrink-0 bg-white border-r border-border-subtle flex flex-col max-sm:w-full max-sm:flex-row max-sm:items-stretch max-sm:border-r-0 max-sm:border-b">
-      <nav className="flex-1 py-3 px-2 space-y-0.5 max-sm:flex max-sm:items-center max-sm:justify-around max-sm:gap-1 max-sm:py-1.5 max-sm:space-y-0">
+    <aside className="flex w-40 shrink-0 flex-col border-r border-border-subtle bg-white">
+      <nav className="flex-1 space-y-0.5 px-2 py-3">
         {navItems.map(({ to, icon: Icon, label }) => (
           <NavLink
             key={to}
@@ -29,28 +59,27 @@ export function Sidebar() {
             title={label}
             className={({ isActive }) =>
               cn(
-                "flex items-center gap-2.5 px-3 py-2 rounded-sm text-sm font-medium transition-all duration-150",
-                "max-sm:justify-center max-sm:px-2",
+                "flex items-center gap-2.5 rounded-sm px-3 py-2 text-sm font-medium transition-all duration-150",
                 isActive
                   ? "bg-accent-dim text-accent"
-                  : "text-text-secondary hover:text-text hover:bg-bg-layer",
+                  : "text-text-secondary hover:bg-bg-layer hover:text-text",
               )
             }
           >
             {({ isActive }) => (
               <>
                 <Icon size={16} />
-                <span className="flex-1 max-sm:hidden">{label}</span>
-                {isActive && <ChevronRight size={12} className="max-sm:hidden" />}
+                <span className="flex-1">{label}</span>
+                {isActive && <ChevronRight size={12} />}
               </>
             )}
           </NavLink>
         ))}
       </nav>
 
-      <div className="px-3 py-3 border-t border-border-subtle max-sm:hidden">
+      <div className="border-t border-border-subtle px-3 py-3">
         <div className="flex items-center gap-2 text-xs text-text-muted">
-          <span className="w-1.5 h-1.5 rounded-full bg-cyan" />
+          <span className="h-1.5 w-1.5 rounded-full bg-cyan" />
           {t.app.systemOnline}
         </div>
       </div>

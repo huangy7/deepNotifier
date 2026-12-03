@@ -17,7 +17,7 @@ deepNotifier/
 │   │   ├── timer/          # Pomodoro timer components
 │   │   └── ui/             # Common UI (Button, Input, Select, Toggle)
 │   ├── hooks/              # React Hooks (useConfig, useTimer, useTodos, etc.)
-│   ├── pages/              # Pages (Dashboard, Pomodoro, History, Settings)
+│   ├── pages/              # Pages (Dashboard, Pomodoro, Settings)
 │   ├── i18n/               # Internationalization (zh / en)
 │   ├── lib/                # Utility functions (cn, tauri invoke)
 │   ├── types/              # TypeScript type definitions
@@ -240,7 +240,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi i686-linux-andro
 On this machine the toolchains are installed at `E:\Tool\android-jdk` and `E:\Tool\Android\Sdk`; point the environment variables at them (example, not the only way):
 
 ```bat
-set JAVA_HOME=E:\Tool\android-jdk
+set JAVA_HOME=E:\Tool\android-jdk\jdk-17.0.20.1+1
 set ANDROID_HOME=E:\Tool\Android\Sdk
 set ANDROID_NDK_HOME=%ANDROID_HOME%\ndk\27.0.12077973
 ```
@@ -279,6 +279,10 @@ Requires macOS + Xcode + an Apple Developer account:
 npm run tauri ios init
 npm run tauri ios build
 ```
+
+### Android TTS
+
+The standard Android build includes native system TextToSpeech support and Kokoro-82M inference. The model itself is not bundled: users confirm its download in the app. During the Rust build, `sherpa-onnx-sys` downloads the Android native libraries into `target/sherpa-onnx-prebuilt/jniLibs`; `app/build.gradle.kts` adds that directory as a JNI source set so the required shared libraries are packaged automatically. No separate manual copy step is needed.
 
 ### Push Bridge
 
@@ -427,6 +431,7 @@ Files:
 | `config.toml` | TOML | All application settings |
 | `todos.json` | JSON | Todo item list |
 | `sounds/` | Directory | Imported custom audio files |
+| `tts/kokoro-int8-multi-lang-v1_0/` | Directory | User-approved Kokoro Chinese-English INT8 offline package |
 
 ## Release Process
 

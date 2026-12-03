@@ -1,15 +1,20 @@
+import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Toggle } from "@/components/ui/Toggle";
 import { useI18n } from "@/i18n";
-import type { GeneralConfig } from "@/types";
+import { usePlatform } from "@/hooks/usePlatform";
+import type { GeneralConfig, NotificationConfig } from "@/types";
 
 interface Props {
   config: GeneralConfig;
+  notificationConfig: NotificationConfig;
   onChange: (config: GeneralConfig) => void;
+  onNotificationChange: (config: NotificationConfig) => void;
 }
 
-export function GeneralSettings({ config, onChange }: Props) {
+export function GeneralSettings({ config, notificationConfig, onChange, onNotificationChange }: Props) {
   const t = useI18n();
+  const { isMobile } = usePlatform();
 
   return (
     <div className="space-y-4">
@@ -29,23 +34,8 @@ export function GeneralSettings({ config, onChange }: Props) {
         />
       </div>
 
-      <div className="flex items-center justify-between">
-        <div>
-          <p className="text-sm font-medium">{t.settings.general.notificationMode}</p>
-          <p className="text-xs text-text-muted mt-0.5">{t.settings.general.notificationModeDesc}</p>
-        </div>
-        <Select
-          value={config.mode}
-          onChange={(e) => onChange({ ...config, mode: e.target.value as GeneralConfig["mode"] })}
-          options={[
-            { value: "Push", label: t.modes.push },
-            { value: "Pull", label: t.modes.pull },
-            { value: "Both", label: t.modes.both },
-          ]}
-          className="w-28"
-        />
-      </div>
-
+      {!isMobile && (
+        <>
       <div className="flex items-center justify-between">
         <div>
           <p className="text-sm font-medium">{t.settings.general.runOnStartup}</p>
@@ -68,6 +58,25 @@ export function GeneralSettings({ config, onChange }: Props) {
           <p className="text-xs text-text-muted mt-0.5">{t.settings.general.closeToTrayDesc}</p>
         </div>
         <Toggle checked={config.close_to_tray} onChange={(v) => onChange({ ...config, close_to_tray: v })} />
+      </div>
+        </>
+      )}
+
+      <div className="flex items-center justify-between border-t border-border-subtle pt-4">
+        <div>
+          <p className="text-sm font-medium">{t.settings.notifications.maxHistory}</p>
+          <p className="text-xs text-text-muted mt-0.5">{t.settings.notifications.maxHistoryDesc}</p>
+        </div>
+        <Input
+          type="number"
+          min={1}
+          value={notificationConfig.max_history}
+          onChange={(e) => onNotificationChange({
+            ...notificationConfig,
+            max_history: Math.max(1, Number(e.target.value) || 500),
+          })}
+          className="w-24"
+        />
       </div>
     </div>
   );

@@ -24,10 +24,7 @@ use state::AppState;
 /// Desktop-only startup: marquee/toast windows, CLI installation cache
 /// pre-warm, approval-session cleanup, and the system tray.
 #[cfg(desktop)]
-fn setup_desktop(
-    app: &mut tauri::App,
-    state: &AppState,
-) -> Result<(), Box<dyn std::error::Error>> {
+fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
     // Configure the statically-defined marquee window (primary monitor).
     // Marquee windows are never hidden: they are parked off-screen and
     // kept visible so WebView2 never suspends their pages
@@ -55,9 +52,9 @@ fn setup_desktop(
         for monitor in monitors.iter() {
             // Only create dynamic windows for non-primary monitors;
             // enumeration order is not guaranteed to put primary first.
-            let is_primary = primary.as_ref().is_some_and(|p| {
-                p.position() == monitor.position() && p.size() == monitor.size()
-            });
+            let is_primary = primary
+                .as_ref()
+                .is_some_and(|p| p.position() == monitor.position() && p.size() == monitor.size());
             if is_primary {
                 continue;
             }
@@ -156,21 +153,7 @@ fn setup_desktop(
         app.webview_windows().keys().collect::<Vec<_>>()
     );
 
-    // Pre-warm CLI installation status cache in the background
-    {
-        let cache = state.cli_installed_cache.clone();
-        let cwd = std::env::current_dir().unwrap_or_else(|_| state.config_dir.clone());
-        tauri::async_runtime::spawn(async move {
-            let metas = hook::cli_configs::all_cli_metas();
-            let mut map = std::collections::HashMap::new();
-            for meta in &metas {
-                let installed = hook::cli_configs::check_cli_installed(meta, &cwd);
-                map.insert(meta.id.to_string(), installed);
-            }
-            *cache.write().await = map;
-            tracing::info!("CLI installation status cache warmed");
-        });
-    }
+    hook::discovery::start(app.handle().clone(), state.clone());
 
     // Clean up stale marker files from previous runs
     if let Some(home) = dirs::home_dir() {
@@ -249,9 +232,14 @@ pub fn run() {
                     }
                 }
             }
-            let (tx, rx) = tokio::sync::mpsc::channel::<notifier::dispatcher::NotificationEvent>(256);
+            let (tx, rx) =
+                tokio::sync::mpsc::channel::<notifier::dispatcher::NotificationEvent>(256);
 
             let todo_store = todo::store::TodoStore::new(&config_dir);
+            let notification_history = history::store::NotificationHistory::load(
+                &config_dir,
+                app_config.notification.max_history,
+            );
 
             // Desktop-only fields: constructed here on desktop, empty on mobile.
             #[cfg(desktop)]
@@ -272,14 +260,16 @@ pub fn run() {
                 notification_tx: tx,
                 notification_rx: Arc::new(RwLock::new(Some(rx))),
                 dnd_active: Arc::new(RwLock::new(false)),
-                history: Arc::new(RwLock::new(history::store::NotificationHistory::new(500))),
+                history: Arc::new(RwLock::new(notification_history)),
                 timer_state: Arc::new(RwLock::new(timer::engine::TimerState::default())),
                 timer_cancel: Arc::new(RwLock::new(None)),
+                timer_operation: Arc::new(tokio::sync::Mutex::new(())),
                 timer_generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
                 todo_store: Arc::new(RwLock::new(todo_store)),
                 cli_installed_cache,
                 pending_pid: Arc::new(RwLock::new(None)),
                 approval_sessions,
+                cli_session_contexts: Default::default(),
             };
             app.manage(state.clone());
 
@@ -294,45 +284,37 @@ pub fn run() {
             // Start notification dispatcher
             notifier::dispatcher::start(app.handle().clone(), state.clone());
 
-            // Start webhook server if Push mode enabled
-            let mode = state.config.blocking_read().general.mode.clone();
-
-            if matches!(mode, config::schema::NotificationMode::Push | config::schema::NotificationMode::Both) {
-                webhook::server::start(app.handle().clone(), state.clone());
-            }
-
-            if matches!(mode, config::schema::NotificationMode::Pull | config::schema::NotificationMode::Both) {
-                poller::scheduler::start(state.clone());
-            }
-
-            // Start todo pull scheduler
+            // Mobile is a remote receiver: never expose local HTTP listeners or
+            // run polling loops from migrated desktop configuration values.
+            #[cfg(desktop)]
             {
-                let cfg = state.config.blocking_read();
-                if cfg.todo.pull_enabled {
-                    drop(cfg);
-                    todo::puller::start_scheduler(
-                        app.handle().clone(),
-                        state.config.clone(),
-                        state.todo_store.clone(),
-                    );
-                } else {
-                    drop(cfg);
+                let (start_webhook, start_poll) = {
+                    let config = state.config.blocking_read();
+                    (
+                        config.webhook.enabled || config.hook.enabled || config.todo.push_enabled,
+                        config.poll.enabled,
+                    )
+                };
+
+                if start_webhook {
+                    webhook::server::start(app.handle().clone(), state.clone());
                 }
-            }
 
-            // Start todo push server
-            {
+                if start_poll {
+                    poller::scheduler::start(state.clone());
+                }
+
+                // Hidden compatibility endpoint for configurations migrated from
+                // the former standalone todo push server.
                 let cfg = state.config.blocking_read();
                 if cfg.todo.push_enabled {
                     let port = cfg.todo.push_port;
                     drop(cfg);
                     let handle = app.handle().clone();
-                    let store = state.todo_store.clone();
+                    let todo_state = state.clone();
                     tauri::async_runtime::spawn(async move {
-                        todo::server::start(handle, store, port).await;
+                        todo::server::start(handle, todo_state, port).await;
                     });
-                } else {
-                    drop(cfg);
                 }
             }
 
@@ -342,77 +324,91 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 tauri::generate_handler![
-            commands::config_cmds::get_config,
-            commands::config_cmds::save_config,
-            commands::config_cmds::reset_config,
-            commands::config_cmds::get_host_ip,
-            commands::config_cmds::get_wan_ip,
-            commands::notification_cmds::get_notifications,
-            commands::notification_cmds::clear_notifications,
-            commands::notification_cmds::focus_pending_pid,
-            commands::notification_cmds::debug_focus_pid,
-            commands::notification_cmds::debug_get_pending_pid,
-            commands::timer_cmds::stop_timer,
-            commands::timer_cmds::pause_timer,
-            commands::timer_cmds::resume_timer,
-            commands::timer_cmds::get_timer_state,
-            commands::timer_cmds::start_pomodoro,
-            commands::dnd_cmds::toggle_dnd,
-            commands::dnd_cmds::get_dnd_status,
-            commands::marquee_cmds::show_marquee,
-            commands::marquee_cmds::hide_marquee,
-            commands::marquee_cmds::refresh_marquee_config,
-            notifier::marquee::get_marquee_state,
-            notifier::toast::get_toast_state,
-            notifier::toast::toast_dismiss,
-            notifier::toast::toast_activate,
-            notifier::toast::toast_keepalive,
-            notifier::toast::toast_preview,
-            commands::todo_cmds::get_todos,
-            commands::todo_cmds::add_todo,
-            commands::todo_cmds::toggle_todo,
-            commands::todo_cmds::delete_todo,
-            commands::sound_cmds::list_sounds,
-            commands::sound_cmds::import_sound,
-            commands::sound_cmds::preview_sound,
-            commands::hook_cmds::install_hooks,
-            commands::hook_cmds::uninstall_hooks,
-            commands::hook_cmds::check_cli_status,
-            mobile::mobile_server_status,
-            mobile::mobile_server_register,
-            mobile::mobile_server_connect,
-            mobile::mobile_server_disconnect,
-            mobile::mobile_server_unregister,
-            mobile::mobile_push_token_update,
+                    commands::config_cmds::get_config,
+                    commands::config_cmds::save_config,
+                    commands::config_cmds::reset_config,
+                    commands::config_cmds::get_app_info,
+                    commands::config_cmds::open_user_guide,
+                    commands::config_cmds::get_host_ip,
+                    commands::config_cmds::get_wan_ip,
+                    commands::notification_cmds::get_notifications,
+                    commands::notification_cmds::clear_notifications,
+                    commands::notification_cmds::cli_alert_preview,
+                    commands::notification_cmds::focus_pending_pid,
+                    commands::notification_cmds::debug_focus_pid,
+                    commands::notification_cmds::debug_get_pending_pid,
+                    commands::timer_cmds::stop_timer,
+                    commands::timer_cmds::pause_timer,
+                    commands::timer_cmds::resume_timer,
+                    commands::timer_cmds::get_timer_state,
+                    commands::timer_cmds::start_pomodoro,
+                    commands::dnd_cmds::toggle_dnd,
+                    commands::dnd_cmds::get_dnd_status,
+                    commands::marquee_cmds::show_marquee,
+                    commands::marquee_cmds::preview_marquee,
+                    commands::marquee_cmds::hide_marquee,
+                    commands::marquee_cmds::refresh_marquee_config,
+                    notifier::marquee::get_marquee_state,
+                    notifier::toast::get_toast_state,
+                    notifier::toast::toast_dismiss,
+                    notifier::toast::toast_activate,
+                    notifier::toast::toast_keepalive,
+                    notifier::toast::toast_preview,
+                    commands::todo_cmds::get_todos,
+                    commands::todo_cmds::add_todo,
+                    commands::todo_cmds::toggle_todo,
+                    commands::todo_cmds::delete_todo,
+                    commands::todo_cmds::import_pomodoro_counts,
+                    commands::sound_cmds::list_sounds,
+                    commands::sound_cmds::import_sound,
+                    commands::sound_cmds::preview_sound,
+                    commands::tts_cmds::preview_tts,
+                    commands::tts_cmds::get_kokoro_package_status,
+                    commands::tts_cmds::download_kokoro_package,
+                    commands::hook_cmds::install_hooks,
+                    commands::hook_cmds::uninstall_hooks,
+                    commands::hook_cmds::check_cli_status,
+                    hook::discovery::cli_hook_reminder_action,
+                    mobile::mobile_server_status,
+                    mobile::mobile_server_register,
+                    mobile::mobile_server_connect,
+                    mobile::mobile_server_disconnect,
+                    mobile::mobile_server_unregister,
+                    mobile::mobile_push_token_update,
                 ]
             }
             #[cfg(not(desktop))]
             {
                 tauri::generate_handler![
-            commands::config_cmds::get_config,
-            commands::config_cmds::save_config,
-            commands::config_cmds::reset_config,
-            commands::config_cmds::get_host_ip,
-            commands::config_cmds::get_wan_ip,
-            commands::notification_cmds::get_notifications,
-            commands::notification_cmds::clear_notifications,
-            commands::timer_cmds::stop_timer,
-            commands::timer_cmds::pause_timer,
-            commands::timer_cmds::resume_timer,
-            commands::timer_cmds::get_timer_state,
-            commands::timer_cmds::start_pomodoro,
-            commands::dnd_cmds::toggle_dnd,
-            commands::dnd_cmds::get_dnd_status,
-            commands::todo_cmds::get_todos,
-            commands::todo_cmds::add_todo,
-            commands::todo_cmds::toggle_todo,
-            commands::todo_cmds::delete_todo,
-            mobile::mobile_server_status,
-            mobile::mobile_server_register,
-            mobile::mobile_server_connect,
-            mobile::mobile_server_disconnect,
-            mobile::mobile_server_unregister,
-            mobile::mobile_push_token_update,
+                    commands::config_cmds::get_config,
+                    commands::config_cmds::save_config,
+                    commands::config_cmds::reset_config,
+                    commands::config_cmds::get_app_info,
+                    commands::config_cmds::open_user_guide,
+                    commands::config_cmds::get_host_ip,
+                    commands::config_cmds::get_wan_ip,
+                    commands::notification_cmds::get_notifications,
+                    commands::notification_cmds::clear_notifications,
+                    commands::timer_cmds::stop_timer,
+                    commands::timer_cmds::pause_timer,
+                    commands::timer_cmds::resume_timer,
+                    commands::timer_cmds::get_timer_state,
+                    commands::timer_cmds::start_pomodoro,
+                    commands::dnd_cmds::toggle_dnd,
+                    commands::dnd_cmds::get_dnd_status,
+                    commands::todo_cmds::get_todos,
+                    commands::todo_cmds::add_todo,
+                    commands::todo_cmds::toggle_todo,
+                    commands::todo_cmds::delete_todo,
+                    commands::tts_cmds::preview_tts,
+                    commands::tts_cmds::get_kokoro_package_status,
+                    commands::tts_cmds::download_kokoro_package,
+                    mobile::mobile_server_status,
+                    mobile::mobile_server_register,
+                    mobile::mobile_server_connect,
+                    mobile::mobile_server_disconnect,
+                    mobile::mobile_server_unregister,
+                    mobile::mobile_push_token_update,
                 ]
             }
         })

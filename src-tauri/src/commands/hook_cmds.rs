@@ -13,6 +13,25 @@ pub struct CliStatus {
     pub hook_installed: HookStatus,
 }
 
+async fn is_dsh_running() -> bool {
+    tokio::task::spawn_blocking(crate::hook::dsh_plugin::is_dsh_running)
+        .await
+        .unwrap_or(false)
+}
+
+fn dsh_not_running_result(operation: &str) -> HookInstallResult {
+    HookInstallResult {
+        cli_id: "deepseek".into(),
+        success: false,
+        message: format!(
+            "Cannot {} DeepSeek hook: DeepSeek Harness is not running. Start DeepSeek Harness and try again.",
+            operation
+        ),
+        config_path: String::new(),
+        events_injected: vec![],
+    }
+}
+
 #[tauri::command]
 pub async fn install_hooks(
     app: tauri::AppHandle,
@@ -21,7 +40,13 @@ pub async fn install_hooks(
 ) -> Result<Vec<HookInstallResult>, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
 
-    let (enabled, port, tools, approval_timeout_enabled, approval_timeout_secs): (bool, u16, Vec<_>, bool, u32) = {
+    let (enabled, port, tools, approval_timeout_enabled, approval_timeout_secs): (
+        bool,
+        u16,
+        Vec<_>,
+        bool,
+        u32,
+    ) = {
         let cfg = state.config.read().await;
         let tools: Vec<_> = cfg
             .hook
@@ -39,11 +64,28 @@ pub async fn install_hooks(
             })
             .cloned()
             .collect();
-        (cfg.hook.enabled, cfg.webhook.port, tools, cfg.hook.approval_timeout_enabled, cfg.hook.approval_timeout_secs)
+        (
+            cfg.hook.enabled,
+            cfg.webhook.port,
+            tools,
+            cfg.hook.approval_timeout_enabled,
+            cfg.hook.approval_timeout_secs,
+        )
     };
 
     if !enabled {
-        return Err("Hook system is disabled. Enable it in settings first.".into());
+        if cli_ids.is_none() {
+            return Err("Hook system is disabled. Enable it in settings first.".into());
+        }
+        let ids = cli_ids.clone().unwrap_or_default();
+        let mut config = state.config.write().await;
+        config.hook.enabled = true;
+        for tool in &mut config.hook.cli_tools {
+            if ids.contains(&tool.id) {
+                tool.enabled = true;
+            }
+        }
+        crate::config::persistence::save(&state.config_dir, &config);
     }
 
     let metas = all_cli_metas();
@@ -73,6 +115,11 @@ pub async fn install_hooks(
                 config_path: String::new(),
                 events_injected: vec![],
             });
+            continue;
+        }
+
+        if meta.id == "deepseek" && !is_dsh_running().await {
+            results.push(dsh_not_running_result("install"));
             continue;
         }
 
@@ -107,9 +154,8 @@ pub async fn install_hooks(
                     continue;
                 }
             };
-            let safe_to_mount = outcome.runner.is_some()
-                && !outcome.profiles.is_empty()
-                && outcome.all_succeeded();
+            let safe_to_mount =
+                outcome.runner.is_some() && !outcome.profiles.is_empty() && outcome.all_succeeded();
             if !safe_to_mount {
                 results.push(HookInstallResult {
                     cli_id: tool.id.clone(),
@@ -136,7 +182,14 @@ pub async fn install_hooks(
             continue;
         }
 
-        let result = injector::install_hooks(meta, tool, port, &cwd, approval_timeout_enabled, approval_timeout_secs);
+        let result = injector::install_hooks(
+            meta,
+            tool,
+            port,
+            &cwd,
+            approval_timeout_enabled,
+            approval_timeout_secs,
+        );
         results.push(result);
     }
 
@@ -144,7 +197,12 @@ pub async fn install_hooks(
     {
         let mut cfg = state.config.write().await;
         for result in &results {
-            if let Some(tool) = cfg.hook.cli_tools.iter_mut().find(|t| t.id == result.cli_id) {
+            if let Some(tool) = cfg
+                .hook
+                .cli_tools
+                .iter_mut()
+                .find(|t| t.id == result.cli_id)
+            {
                 if result.success {
                     tool.install_status = HookStatus::Installed;
                     if !result.config_path.is_empty() {
@@ -155,6 +213,7 @@ pub async fn install_hooks(
                 }
             }
         }
+        crate::config::persistence::save(&state.config_dir, &cfg);
     }
 
     Ok(results)
@@ -172,11 +231,7 @@ pub async fn uninstall_hooks(
         Some(ids) if !ids.is_empty() => ids.clone(),
         _ => {
             let cfg = state.config.read().await;
-            cfg.hook
-                .cli_tools
-                .iter()
-                .map(|t| t.id.clone())
-                .collect()
+            cfg.hook.cli_tools.iter().map(|t| t.id.clone()).collect()
         }
     };
 
@@ -197,6 +252,11 @@ pub async fn uninstall_hooks(
                 continue;
             }
         };
+
+        if meta.id == "deepseek" && !is_dsh_running().await {
+            results.push(dsh_not_running_result("uninstall"));
+            continue;
+        }
 
         let mut result = injector::uninstall_hooks(meta, &cwd);
 
@@ -229,7 +289,12 @@ pub async fn uninstall_hooks(
     {
         let mut cfg = state.config.write().await;
         for result in &results {
-            if let Some(tool) = cfg.hook.cli_tools.iter_mut().find(|t| t.id == result.cli_id) {
+            if let Some(tool) = cfg
+                .hook
+                .cli_tools
+                .iter_mut()
+                .find(|t| t.id == result.cli_id)
+            {
                 if result.success {
                     tool.install_status = HookStatus::NotInstalled;
                     tool.config_path = None;
@@ -243,17 +308,16 @@ pub async fn uninstall_hooks(
 
 #[tauri::command]
 pub async fn check_cli_status(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<CliStatus>, String> {
+    crate::hook::discovery::scan(&app, &state, false).await?;
     let cfg = state.config.read().await;
     let cli_installed_map = state.cli_installed_cache.read().await.clone();
 
     let mut statuses = Vec::new();
     for tool in &cfg.hook.cli_tools {
-        let cli_installed = cli_installed_map
-            .get(&tool.id)
-            .copied()
-            .unwrap_or(false);
+        let cli_installed = cli_installed_map.get(&tool.id).copied().unwrap_or(false);
 
         statuses.push(CliStatus {
             cli_id: tool.id.clone(),

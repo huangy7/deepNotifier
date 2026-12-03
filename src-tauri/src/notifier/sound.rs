@@ -14,8 +14,8 @@ pub fn play(sound_file: &str, sounds_dir: &PathBuf, volume: f32) {
 }
 
 fn try_play(sound_file: &str, sounds_dir: &PathBuf, volume: f32) -> Result<(), String> {
-    let (_stream, stream_handle) = rodio::OutputStream::try_default()
-        .map_err(|e| format!("No audio output: {}", e))?;
+    let (_stream, stream_handle) =
+        rodio::OutputStream::try_default().map_err(|e| format!("No audio output: {}", e))?;
 
     let sink = rodio::Sink::try_new(&stream_handle)
         .map_err(|e| format!("Failed to create sink: {}", e))?;
@@ -97,7 +97,13 @@ fn generate_alarm(sample_rate: u32) -> Vec<i16> {
     samples
 }
 
-fn append_tone(samples: &mut Vec<i16>, sample_rate: u32, freq: f32, duration_secs: f32, amplitude: f32) {
+fn append_tone(
+    samples: &mut Vec<i16>,
+    sample_rate: u32,
+    freq: f32,
+    duration_secs: f32,
+    amplitude: f32,
+) {
     let num_samples = (sample_rate as f32 * duration_secs) as usize;
     for i in 0..num_samples {
         let t = i as f32 / sample_rate as f32;
@@ -106,7 +112,13 @@ fn append_tone(samples: &mut Vec<i16>, sample_rate: u32, freq: f32, duration_sec
     }
 }
 
-fn append_tone_with_fade(samples: &mut Vec<i16>, sample_rate: u32, freq: f32, duration_secs: f32, amplitude: f32) {
+fn append_tone_with_fade(
+    samples: &mut Vec<i16>,
+    sample_rate: u32,
+    freq: f32,
+    duration_secs: f32,
+    amplitude: f32,
+) {
     let num_samples = (sample_rate as f32 * duration_secs) as usize;
     let fade_start = (num_samples as f32 * 0.6) as usize;
     for i in 0..num_samples {

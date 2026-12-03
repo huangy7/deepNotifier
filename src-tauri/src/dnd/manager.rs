@@ -14,7 +14,11 @@ pub fn is_schedule_active(schedules: &[DndSchedule]) -> bool {
         }
 
         // Check if today is in the schedule's days
-        if !schedule.days.iter().any(|d| same_weekday(d, &current_weekday)) {
+        if !schedule
+            .days
+            .iter()
+            .any(|d| same_weekday(d, &current_weekday))
+        {
             continue;
         }
 

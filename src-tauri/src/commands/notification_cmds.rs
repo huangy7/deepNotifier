@@ -1,5 +1,7 @@
 use crate::notifier::dispatcher::NotificationEvent;
 #[cfg(desktop)]
+use crate::notifier::dispatcher::{NotificationSource, Severity};
+#[cfg(desktop)]
 use crate::notifier::window_focus::{self, FocusDiagnostic};
 use crate::state::AppState;
 use tauri::State;
@@ -10,11 +12,8 @@ pub async fn get_notifications(
     limit: Option<usize>,
 ) -> Result<Vec<NotificationEvent>, String> {
     let history = state.history.read().await;
-    let items: Vec<NotificationEvent> = history
-        .iter()
-        .take(limit.unwrap_or(100))
-        .cloned()
-        .collect();
+    let items: Vec<NotificationEvent> =
+        history.iter().take(limit.unwrap_or(100)).cloned().collect();
     Ok(items)
 }
 
@@ -23,6 +22,39 @@ pub async fn clear_notifications(state: State<'_, AppState>) -> Result<(), Strin
     let mut history = state.history.write().await;
     history.clear();
     Ok(())
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn cli_alert_preview(
+    state: State<'_, AppState>,
+    event_type: String,
+    title: String,
+    body: String,
+) -> Result<(), String> {
+    if !matches!(event_type.as_str(), "stop" | "notification" | "posttooluse") {
+        return Err(format!("Unsupported CLI preview event: {event_type}"));
+    }
+    let event = NotificationEvent {
+        id: uuid::Uuid::new_v4().to_string(),
+        source: NotificationSource::Hook {
+            cli_name: "Claude Code".into(),
+        },
+        event_type,
+        title,
+        body,
+        severity: Severity::Info,
+        timestamp: chrono::Local::now(),
+        raw_payload: None,
+        url: None,
+        pid: None,
+        todo: None,
+    };
+    state
+        .notification_tx
+        .send(event)
+        .await
+        .map_err(|error| format!("Failed to dispatch CLI preview: {error}"))
 }
 
 /// Called when the user clicks a system notification toast.

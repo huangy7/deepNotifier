@@ -15,6 +15,12 @@ pub struct CliMeta {
     pub _vendor: &'static str,
     pub stop_event: Option<&'static str>,
     pub notification_event: Option<&'static str>,
+    /// Prompt event used only to cache the latest user instruction.
+    pub prompt_event: Option<&'static str>,
+    /// SessionStart event used by CLIs that expose a title only at startup.
+    pub title_event: Option<&'static str>,
+    /// Kiro exposes USER_PROMPT in the environment instead of the JSON event.
+    pub prompt_from_env: bool,
     pub pretool_event: Option<&'static str>,
     pub posttool_event: Option<&'static str>,
     pub config_paths: &'static [&'static str],
@@ -33,6 +39,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "Anthropic",
             stop_event: Some("Stop"),
             notification_event: Some("Notification"),
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: Some("SessionStart"),
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
             config_paths: &["~/.claude/settings.json"],
@@ -48,6 +57,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "OpenAI",
             stop_event: Some("Stop"),
             notification_event: None,
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
             config_paths: &["~/.codex/config.toml"],
@@ -63,6 +75,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "SST",
             stop_event: Some("session.idle"),
             notification_event: Some("tui.toast.show"),
+            prompt_event: None, // handled natively by the OpenCode plugin
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("tool.execute.before"),
             posttool_event: Some("tool.execute.after"),
             config_paths: &["opencode.json"],
@@ -76,8 +91,11 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             id: "gemini",
             name: "Gemini CLI",
             _vendor: "Google",
-            stop_event: Some("SessionEnd"),
+            stop_event: Some("AfterAgent"),
             notification_event: Some("Notification"),
+            prompt_event: Some("BeforeAgent"),
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("BeforeTool"),
             posttool_event: Some("AfterTool"),
             config_paths: &["~/.gemini/settings.json"],
@@ -85,7 +103,30 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             plugin_create_dirs: &[],
             approval_timeout_supported: true,
             binary_names: &["gemini", "gemini.exe"],
-            sentinel_paths: &["~/.gemini/"],
+            sentinel_paths: &["~/.gemini/settings.json"],
+        },
+        CliMeta {
+            id: "antigravity",
+            name: "Antigravity",
+            _vendor: "Google",
+            stop_event: Some("Stop"),
+            notification_event: None,
+            prompt_event: Some("PreInvocation"),
+            title_event: None,
+            prompt_from_env: false,
+            pretool_event: Some("PreToolUse"),
+            posttool_event: Some("PostToolUse"),
+            config_paths: &["~/.gemini/config/hooks.json"],
+            config_format: ConfigFormat::Json,
+            plugin_create_dirs: &[],
+            approval_timeout_supported: true,
+            binary_names: &["agy", "agy.exe", "antigravity", "antigravity.exe"],
+            sentinel_paths: &[
+                "~/.gemini/config/hooks.json",
+                "~/.gemini/antigravity/",
+                "~/.gemini/antigravity-cli/",
+                "~/.gemini/antigravity-ide/",
+            ],
         },
         CliMeta {
             id: "kiro",
@@ -93,6 +134,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "Amazon",
             stop_event: Some("stop"),
             notification_event: None,
+            prompt_event: Some("userPromptSubmit"),
+            title_event: None,
+            prompt_from_env: true,
             pretool_event: Some("preToolUse"),
             posttool_event: Some("postToolUse"),
             config_paths: &["kiro.json"],
@@ -108,14 +152,41 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "Tencent",
             stop_event: Some("Stop"),
             notification_event: Some("Notification"),
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
-            config_paths: &["hooks/hooks.json"],
+            config_paths: &["~/.codebuddy/settings.json"],
             config_format: ConfigFormat::Json,
-            plugin_create_dirs: &["hooks"],
+            plugin_create_dirs: &[],
             approval_timeout_supported: true,
             binary_names: &["codebuddy", "codebuddy.exe", "cbc"],
             sentinel_paths: &["~/.codebuddy/"],
+        },
+        CliMeta {
+            id: "workbuddy",
+            name: "WorkBuddy",
+            _vendor: "Tencent",
+            stop_event: Some("Stop"),
+            notification_event: Some("Notification"),
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: None,
+            prompt_from_env: false,
+            pretool_event: Some("PreToolUse"),
+            posttool_event: Some("PostToolUse"),
+            config_paths: &[
+                "~/.workbuddy-ai/settings.json",
+                "~/.workbuddy/settings.json",
+            ],
+            config_format: ConfigFormat::Json,
+            plugin_create_dirs: &[],
+            approval_timeout_supported: true,
+            binary_names: &[],
+            sentinel_paths: &[
+                "~/.workbuddy-ai/settings.json",
+                "~/.workbuddy/settings.json",
+            ],
         },
         CliMeta {
             id: "qoder",
@@ -123,6 +194,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             _vendor: "QoderAI",
             stop_event: Some("Stop"),
             notification_event: Some("Notification"),
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
             config_paths: &["~/.qoder/settings.json"],
@@ -136,14 +210,17 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             id: "kimi",
             name: "Kimi Code",
             _vendor: "Moonshot AI",
-            // Kimi Code CLI hooks (Beta): [[hooks]] array tables in
-            // ~/.kimi/config.toml; events Stop / Notification / PreToolUse /
-            // PostToolUse all exist (13 lifecycle events total).
+            // Kimi Code hooks are [[hooks]] array tables in config.toml.
+            // TurnStarted reliably carries prompt text; some Kimi versions send
+            // an empty prompt for interactive UserPromptSubmit events.
             stop_event: Some("Stop"),
             notification_event: Some("Notification"),
+            prompt_event: Some("TurnStarted"),
+            title_event: Some("SessionStart"),
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
-            config_paths: &["~/.kimi/config.toml"],
+            config_paths: &["~/.kimi-code/config.toml", "~/.kimi/config.toml"],
             config_format: ConfigFormat::Toml,
             plugin_create_dirs: &[],
             approval_timeout_supported: true,
@@ -161,6 +238,9 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
             // Notification event, so only Stop/PreToolUse/PostToolUse are wired.
             stop_event: Some("Stop"),
             notification_event: None,
+            prompt_event: Some("UserPromptSubmit"),
+            title_event: None,
+            prompt_from_env: false,
             pretool_event: Some("PreToolUse"),
             posttool_event: Some("PostToolUse"),
             config_paths: &["~/.dsh/cordis.patch.yml"],
@@ -180,6 +260,19 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
 /// Checks both the binary on PATH and sentinel config paths.
 pub fn check_cli_installed(meta: &CliMeta, project_dir: &std::path::Path) -> bool {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+
+    #[cfg(desktop)]
+    if meta.id == "workbuddy"
+        && (crate::hook::workbuddy::settings_path(&home).exists()
+            || crate::hook::workbuddy::desktop_installed(&home))
+    {
+        return true;
+    }
+
+    #[cfg(desktop)]
+    if meta.id == "antigravity" && crate::hook::antigravity::desktop_installed(&home) {
+        return true;
+    }
 
     // Check binaries on PATH
     for bin in meta.binary_names {
@@ -220,4 +313,25 @@ pub fn check_cli_installed(meta: &CliMeta, project_dir: &std::path::Path) -> boo
     }
 
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gemini_and_antigravity_detection_do_not_share_sentinels() {
+        let metas = all_cli_metas();
+        let gemini = metas.iter().find(|meta| meta.id == "gemini").unwrap();
+        let antigravity = metas.iter().find(|meta| meta.id == "antigravity").unwrap();
+        assert_eq!(gemini.sentinel_paths, &["~/.gemini/settings.json"]);
+        assert!(antigravity
+            .sentinel_paths
+            .iter()
+            .all(|path| path.starts_with("~/.gemini/config/")
+                || path.starts_with("~/.gemini/antigravity")));
+        for path in gemini.sentinel_paths {
+            assert!(!antigravity.sentinel_paths.contains(path));
+        }
+    }
 }

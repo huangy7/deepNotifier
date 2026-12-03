@@ -1,4 +1,6 @@
-import { Radio, Volume2, Monitor, Bell, BellOff } from "lucide-react";
+import { Volume2, Monitor, Bell, BellOff, CircleHelp } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import appIconUrl from "../../../src-tauri/icons/128x128.png";
 import { cn } from "@/lib/cn";
 import { useDnd } from "@/hooks/useDnd";
 import { useConfig } from "@/hooks/useConfig";
@@ -27,6 +29,7 @@ export function TitleBar() {
   const { dndActive, toggle } = useDnd();
   const { config } = useConfig();
   const t = useI18n();
+  const navigate = useNavigate();
 
   // Compute mode — runtime DND status OR persisted DND config
   const effectiveDnd = dndActive || config.dnd.enabled;
@@ -53,7 +56,12 @@ export function TitleBar() {
     >
       <div data-tauri-drag-region className="flex items-center w-40 shrink-0 pl-4 border-r border-white/15">
         <div className="flex items-center gap-2">
-          <Radio size={14} className="text-white" />
+          <img
+            src={appIconUrl}
+            alt=""
+            className="h-4 w-4 shrink-0 object-contain brightness-0 invert"
+            draggable={false}
+          />
           <span className="text-xs font-semibold text-white">
             {t.app.title}
           </span>
@@ -77,6 +85,15 @@ export function TitleBar() {
       </div>
 
       <div className="flex items-center h-full">
+        <button
+          onClick={() => navigate("/settings?section=help")}
+          className="h-full w-9 flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+          title={t.settings.help.manualTitle}
+          aria-label={t.settings.help.manualTitle}
+        >
+          <CircleHelp size={15} />
+        </button>
+
         {/* Minimize — VSCode-style thick underscore */}
         <button
           onClick={(e) => { e.stopPropagation(); win.minimize(); }}

@@ -9,3 +9,5 @@ pub mod notification_cmds;
 pub mod sound_cmds;
 pub mod timer_cmds;
 pub mod todo_cmds;
+#[cfg(any(desktop, mobile))]
+pub mod tts_cmds;

@@ -9,6 +9,7 @@ import {
   AlertTriangle,
   Info,
   AlertCircle,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/i18n";
@@ -94,9 +95,11 @@ function formatTimestamp(ts: string) {
 export function NotificationItem({
   event,
   isNew,
+  onOpen,
 }: {
   event: NotificationEvent;
   isNew?: boolean;
+  onOpen?: (event: NotificationEvent) => void;
 }) {
   const s = severityStyles[event.severity];
 
@@ -107,7 +110,17 @@ export function NotificationItem({
         s.border,
         s.bg,
         isNew && "animate-slide-up",
+        onOpen && "cursor-pointer active:bg-bg-layer",
       )}
+      onClick={onOpen ? () => onOpen(event) : undefined}
+      onKeyDown={onOpen ? (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen(event);
+        }
+      } : undefined}
+      role={onOpen ? "button" : undefined}
+      tabIndex={onOpen ? 0 : undefined}
     >
       <div className="flex items-start gap-2.5">
         <div className={cn("mt-0.5", s.icon)}>
@@ -144,6 +157,70 @@ export function NotificationItem({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+export function NotificationDetailSheet({
+  event,
+  onClose,
+}: {
+  event: NotificationEvent;
+  onClose: () => void;
+}) {
+  const t = useI18n();
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center">
+      <button
+        type="button"
+        aria-label={t.mobile.close}
+        className="absolute inset-0 bg-black/40"
+        onClick={onClose}
+      />
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-label={event.title}
+        className="relative max-h-[80dvh] w-full overflow-auto rounded-t-xl bg-white px-4 pb-6 pt-3 shadow-xl"
+        style={{ paddingBottom: "calc(1.5rem + env(safe-area-inset-bottom))" }}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-border-default" />
+        <div className="flex items-start gap-3">
+          <h2 className="min-w-0 flex-1 break-words text-base font-semibold text-text">
+            {event.title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t.mobile.close}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-muted active:bg-bg-layer"
+          >
+            <X size={18} />
+          </button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <SeverityBadge severity={event.severity} />
+          <span className="text-xs text-text-muted">{getSourceLabel(event.source)}</span>
+          <time className="text-xs text-text-muted">
+            {new Date(event.timestamp).toLocaleString()}
+          </time>
+        </div>
+        <p className="mt-4 select-text whitespace-pre-wrap break-words text-sm leading-6 text-text-secondary">
+          {event.body || t.mobile.noBody}
+        </p>
+        {event.url && (
+          <a
+            href={event.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 flex min-h-11 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-white"
+          >
+            {t.mobile.openLink}
+            <ArrowUpRight size={16} />
+          </a>
+        )}
+      </section>
     </div>
   );
 }

@@ -1,17 +1,19 @@
 import { useState, useEffect } from "react";
 import { Toggle } from "@/components/ui/Toggle";
-import { Input } from "@/components/ui/Input";
-import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { api, onEvent } from "@/lib/tauri";
-import { Terminal, Volume2 } from "lucide-react";
+import { Bell, RefreshCw, Terminal, TriangleAlert } from "lucide-react";
 import { CLI_ICON_MAP } from "./cliIcons";
-import type { HookConfig, CliToolConfig, HookInstallResult } from "@/types";
+import { CliAlertSettings } from "./CliAlertSettings";
+import type { HookConfig, CliToolConfig, HookInstallResult, NotificationConfig } from "@/types";
 
 interface Props {
   config: HookConfig;
+  notification: NotificationConfig;
+  highlightCliIds: string;
   onChange: (config: HookConfig) => void;
+  onOpenNotificationAlerts: () => void;
 }
 
 const CLI_VENDORS: Record<string, string> = {
@@ -19,83 +21,26 @@ const CLI_VENDORS: Record<string, string> = {
   codex: "OpenAI",
   opencode: "SST",
   gemini: "Google",
+  antigravity: "Google",
   kiro: "Amazon",
   codebuddy: "Tencent",
+  workbuddy: "Tencent",
   qoder: "QoderAI",
   kimi: "Moonshot AI",
   deepseek: "DeepSeek",
 };
 
-/** Sound file select + preview button, shared by the event cards. */
-function SoundPicker({
-  value,
-  sounds,
-  onChange,
-}: {
-  value: string;
-  sounds: string[];
-  onChange: (v: string) => void;
-}) {
-  return (
-    <div className="flex items-center gap-1">
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="text-[11px] font-mono bg-white border border-border-subtle rounded-sm px-2 py-1.5 text-text-secondary w-32"
-      >
-        {sounds.map((s) => <option key={s} value={s}>{s}</option>)}
-        {!sounds.includes(value) && (
-          <option value={value}>{value}</option>
-        )}
-      </select>
-      <Button size="sm" variant="ghost" onClick={() => api.previewSound(value)} title="Preview">
-        <Volume2 size={12} />
-      </Button>
-    </div>
-  );
-}
-
-/** One hook event: a title row stating when it fires, plus its option rows. */
-function EventGroup({
-  title,
-  desc,
-  children,
-}: {
-  title: string;
-  desc: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <div className="space-y-2">
-      <div>
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-text-muted mt-0.5">{desc}</p>
-      </div>
-      <div className="ml-4 space-y-2">{children}</div>
-    </div>
-  );
-}
-
-/** One option row inside an EventGroup: label left, control right. */
-function OptionRow({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex items-center justify-between">
-      <p className="text-sm text-text-secondary">{label}</p>
-      <div className="flex items-center gap-2">{children}</div>
-    </div>
-  );
-}
-
-export function HookSettings({ config, onChange }: Props) {
+export function HookSettings({ config, notification, highlightCliIds, onChange, onOpenNotificationAlerts }: Props) {
   const t = useI18n();
+  const highlighted = highlightCliIds.split(",").filter(Boolean);
   const [results, setResults] = useState<HookInstallResult[] | null>(null);
+  const [restartAction, setRestartAction] = useState<{ cliId: string; operation: "install" | "uninstall" } | null>(null);
   // Which action is running: "all" | "uninstall-all" | "install:<id>" | "uninstall:<id>"
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [cliStatuses, setCliStatuses] = useState<Record<string, boolean>>({});
-  const [sounds, setSounds] = useState<string[]>([]);
-
-  useEffect(() => { api.listSounds().then(setSounds).catch(() => {}); }, []);
+  const [activeTab, setActiveTab] = useState<"access" | "alerts">("access");
 
   // Live step updates from the backend (dsh bridge install runs pnpm/npx
   // subprocesses that can take minutes).
@@ -108,6 +53,7 @@ export function HookSettings({ config, onChange }: Props) {
   }, []);
 
   const refreshCliStatus = async () => {
+    setRefreshing(true);
     try {
       const statuses = await api.checkCliStatus();
       const map: Record<string, boolean> = {};
@@ -115,18 +61,24 @@ export function HookSettings({ config, onChange }: Props) {
         map[s.cli_id] = s.cli_installed;
       }
       setCliStatuses(map);
-    } catch { /* ignore */ }
+    } catch { /* ignore */ } finally {
+      setRefreshing(false);
+    }
   };
 
   useEffect(() => {
-    if (config.enabled) {
-      refreshCliStatus();
-    }
+    refreshCliStatus();
   }, [config.enabled]);
 
-  const patchHook = (partial: Partial<HookConfig>) => {
-    onChange({ ...config, ...partial });
-  };
+  useEffect(() => {
+    const first = highlighted[0];
+    if (!first) return;
+    setActiveTab("access");
+    const frame = requestAnimationFrame(() => {
+      document.getElementById(`cli-hook-${first}`)?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [highlightCliIds]);
 
   const patchTool = (id: string, partial: Partial<CliToolConfig>) => {
     onChange({
@@ -141,10 +93,14 @@ export function HookSettings({ config, onChange }: Props) {
     if (!window.confirm(t.settings.hook.installAllConfirm)) return;
     setBusy("all");
     setResults(null);
+    setRestartAction(null);
     setProgress(null);
     try {
-      const res = await api.installHooks();
+      const selectedIds = config.cli_tools.filter((tool) => tool.enabled).map((tool) => tool.id);
+      const res = await api.installHooks(selectedIds);
       setResults(res);
+      const restart = res.find((r) => r.success && (r.cli_id === "deepseek" || r.cli_id === "workbuddy" || r.cli_id === "antigravity"));
+      if (restart) setRestartAction({ cliId: restart.cli_id, operation: "install" });
       const updated = await api.getConfig();
       onChange({ ...updated.hook });
       refreshCliStatus();
@@ -160,10 +116,13 @@ export function HookSettings({ config, onChange }: Props) {
     patchTool(id, { enabled: true });
     setBusy(`install:${id}`);
     setResults(null);
+    setRestartAction(null);
     setProgress(null);
     try {
       const res = await api.installHooks([id]);
       setResults(res);
+      const restart = res.find((r) => r.success && (r.cli_id === "deepseek" || r.cli_id === "workbuddy" || r.cli_id === "antigravity"));
+      if (restart) setRestartAction({ cliId: restart.cli_id, operation: "install" });
       const updated = await api.getConfig();
       onChange({ ...updated.hook });
       refreshCliStatus();
@@ -178,10 +137,13 @@ export function HookSettings({ config, onChange }: Props) {
   const handleUninstall = async (cliIds?: string[]) => {
     setBusy(cliIds?.length === 1 ? `uninstall:${cliIds[0]}` : "uninstall-all");
     setResults(null);
+    setRestartAction(null);
     setProgress(null);
     try {
       const res = await api.uninstallHooks(cliIds);
       setResults(res);
+      const restart = res.find((r) => r.success && (r.cli_id === "deepseek" || r.cli_id === "workbuddy" || r.cli_id === "antigravity"));
+      if (restart) setRestartAction({ cliId: restart.cli_id, operation: "uninstall" });
       const updated = await api.getConfig();
       onChange({ ...updated.hook });
       refreshCliStatus();
@@ -203,116 +165,41 @@ export function HookSettings({ config, onChange }: Props) {
         </div>
         <Toggle
           checked={config.enabled}
+          ariaLabel={t.settings.hook.enable}
           onChange={(v) => onChange({ ...config, enabled: v })}
         />
       </div>
 
-      {config.enabled && (
-        <>
-          <div className="border-t border-border-subtle" />
-
-          {/* Per-event notification options */}
-          <div className="space-y-4">
-            <p className="text-base font-medium text-text">
-              {t.settings.hook.eventNotifications}
-            </p>
-
-            {/* Stop Event */}
-            <EventGroup
-              title={t.settings.hook.stopEvent}
-              desc={t.settings.hook.stopEventDesc}
-            >
-              <OptionRow label={t.settings.hook.sound}>
-                {config.on_stop_sound && (
-                  <SoundPicker
-                    value={config.stop_sound_file}
-                    sounds={sounds}
-                    onChange={(v) => patchHook({ stop_sound_file: v })}
-                  />
-                )}
-                <Toggle
-                  checked={config.on_stop_sound}
-                  onChange={(v) => patchHook({ on_stop_sound: v })}
-                />
-              </OptionRow>
-              <OptionRow label={t.settings.hook.marquee}>
-                <Toggle
-                  checked={config.on_stop_marquee}
-                  onChange={(v) => patchHook({ on_stop_marquee: v })}
-                />
-              </OptionRow>
-            </EventGroup>
-
-            {/* Notification Event */}
-            <EventGroup
-              title={t.settings.hook.notificationEvent}
-              desc={t.settings.hook.notificationEventDesc}
-            >
-              <OptionRow label={t.settings.hook.sound}>
-                {config.on_notification_sound && (
-                  <SoundPicker
-                    value={config.notification_sound_file}
-                    sounds={sounds}
-                    onChange={(v) => patchHook({ notification_sound_file: v })}
-                  />
-                )}
-                <Toggle
-                  checked={config.on_notification_sound}
-                  onChange={(v) => patchHook({ on_notification_sound: v })}
-                />
-              </OptionRow>
-              <OptionRow label={t.settings.hook.marquee}>
-                <Toggle
-                  checked={config.on_notification_marquee}
-                  onChange={(v) => patchHook({ on_notification_marquee: v })}
-                />
-              </OptionRow>
-            </EventGroup>
-
-          </div>
-
-          <div className="border-t border-border-subtle" />
-
-          {/* Approval Timeout Alert */}
-          <EventGroup
-            title={t.settings.hook.approvalTimeoutSetting}
-            desc={t.settings.hook.approvalTimeoutDesc}
-          >
-            <OptionRow label={t.settings.hook.approvalTimeout}>
-              <Input
-                type="number"
-                min={0}
-                value={config.approval_timeout_secs}
-                onChange={(e) => onChange({ ...config, approval_timeout_secs: Math.max(0, Number(e.target.value) || 120) })}
-                className="w-24"
-              />
-            </OptionRow>
-            <OptionRow label={t.settings.hook.approvalTimeoutEnable}>
-              <Toggle
-                checked={config.approval_timeout_enabled}
-                onChange={(v) => patchHook({ approval_timeout_enabled: v })}
-              />
-            </OptionRow>
-            {config.approval_timeout_enabled && (
-              <OptionRow label={t.settings.hook.sound}>
-                {config.approval_timeout_sound_enabled && (
-                  <SoundPicker
-                    value={config.approval_timeout_sound_file}
-                    sounds={sounds}
-                    onChange={(v) => patchHook({ approval_timeout_sound_file: v })}
-                  />
-                )}
-                <Toggle
-                  checked={config.approval_timeout_sound_enabled}
-                  onChange={(v) => patchHook({ approval_timeout_sound_enabled: v })}
-                />
-              </OptionRow>
+      <div className="flex w-fit max-w-full flex-wrap gap-1 rounded-md bg-black/5 p-1" role="tablist">
+        {[
+          { id: "access" as const, label: t.settings.hook.accessTab, icon: Terminal },
+          { id: "alerts" as const, label: t.settings.hook.alertsTab, icon: Bell },
+        ].map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === id}
+            onClick={() => setActiveTab(id)}
+            className={cn(
+              "flex items-center gap-2 rounded-sm px-3 py-1.5 text-xs transition-colors",
+              activeTab === id ? "bg-white text-text shadow-sm" : "text-text-secondary hover:text-text",
             )}
-          </EventGroup>
+          >
+            <Icon size={13} className={activeTab === id ? "text-accent" : "text-text-muted"} />
+            {label}
+          </button>
+        ))}
+      </div>
 
-          <div className="border-t border-border-subtle" />
-
-          {/* CLI Tools List */}
+      {activeTab === "alerts" ? (
+        <CliAlertSettings
+          config={config}
+          notification={notification}
+          onChange={onChange}
+          onOpenNotificationAlerts={onOpenNotificationAlerts}
+        />
+      ) : (
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <p className="text-base font-medium text-text">
@@ -321,7 +208,7 @@ export function HookSettings({ config, onChange }: Props) {
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleInstall}
-                  disabled={busy !== null}
+                  disabled={busy !== null || !config.cli_tools.some((tool) => tool.enabled)}
                   className="px-3 py-1.5 text-xs bg-accent text-white rounded-sm hover:bg-accent/90 disabled:opacity-50"
                 >
                   {busy === "all" ? t.settings.hook.installing : t.settings.hook.installAll}
@@ -329,15 +216,18 @@ export function HookSettings({ config, onChange }: Props) {
                 <button
                   onClick={() => { if (window.confirm(t.settings.hook.uninstallAllConfirm)) handleUninstall(); }}
                   disabled={busy !== null}
-                  className="px-3 py-1.5 text-xs border border-border-subtle rounded-sm hover:bg-white disabled:opacity-50"
+                  className="px-3 py-1.5 text-xs border border-red/15 text-red rounded-sm hover:bg-red/5 disabled:opacity-50"
                 >
                   {busy === "uninstall-all" ? t.settings.hook.uninstalling : t.settings.hook.uninstallAll}
                 </button>
                 <button
                   onClick={refreshCliStatus}
-                  className="text-[10px] text-text-muted hover:text-text underline underline-offset-2"
+                  disabled={refreshing}
+                  title={t.settings.hook.refresh}
+                  aria-label={t.settings.hook.refresh}
+                  className="p-1.5 text-text-muted hover:text-text rounded-sm hover:bg-bg-overlay disabled:opacity-50"
                 >
-                  {"↻"}
+                  <RefreshCw size={13} className={refreshing ? "animate-spin" : undefined} />
                 </button>
               </div>
             </div>
@@ -352,6 +242,25 @@ export function HookSettings({ config, onChange }: Props) {
                 <span className="truncate">
                   {progress ?? (busy.startsWith("uninstall") ? t.settings.hook.uninstalling : t.settings.hook.installing)}
                 </span>
+              </div>
+            )}
+
+            {restartAction && (
+              <div className="flex items-start gap-2 text-xs px-2.5 py-2 rounded-sm border border-amber-200 bg-amber-50 text-amber-800" role="status">
+                <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+                <p>
+                  {restartAction.cliId === "antigravity"
+                    ? restartAction.operation === "install"
+                      ? t.settings.hook.antigravityRestartAfterInstall
+                      : t.settings.hook.antigravityRestartAfterUninstall
+                    : restartAction.cliId === "workbuddy"
+                      ? restartAction.operation === "install"
+                        ? t.settings.hook.workbuddyRestartAfterInstall
+                        : t.settings.hook.workbuddyRestartAfterUninstall
+                      : restartAction.operation === "install"
+                        ? t.settings.hook.dshRestartAfterInstall
+                        : t.settings.hook.dshRestartAfterUninstall}
+                </p>
               </div>
             )}
 
@@ -375,69 +284,79 @@ export function HookSettings({ config, onChange }: Props) {
               </div>
             )}
 
-            {config.cli_tools.map((tool) => (
-              <div
-                key={tool.id}
-                className="border border-border-subtle rounded-sm bg-white/60 hover:bg-white transition-colors"
-              >
-                <div className="flex items-center gap-3 px-3 py-2.5">
-                  <Toggle
-                    checked={tool.enabled}
-                    onChange={(v) => patchTool(tool.id, { enabled: v })}
-                  />
-                  <span className="flex-shrink-0">
-                    {(() => {
-                      const Icon = CLI_ICON_MAP[tool.id];
-                      return Icon ? <Icon size={20} /> : <Terminal size={16} />;
-                    })()}
-                  </span>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-text truncate">{tool.name}</p>
-                    <p className="text-[10px] text-text-muted truncate">
-                      {CLI_VENDORS[tool.id] || tool.id}
-                    </p>
-                  </div>
-                  {/* Status badges */}
-                  <span className="flex items-center gap-2 text-[10px]">
-                    <span className={cn(
-                      "px-1.5 py-0.5 rounded-sm",
-                      cliStatuses[tool.id] ? "text-green-600 bg-green-50" : "text-text-muted/50 bg-gray-50",
-                    )}>
-                      {cliStatuses[tool.id] ? t.settings.hook.cliInstalled : t.settings.hook.cliNotInstalled}
-                    </span>
-                    <span className={cn(
-                      "px-1.5 py-0.5 rounded-sm",
-                      tool.install_status === "Installed" ? "text-green-600 bg-green-50"
-                      : typeof tool.install_status === "object" ? "text-red-500 bg-red-50"
-                      : "text-text-muted/50 bg-gray-50",
-                    )}>
-                      {tool.install_status === "Installed" ? t.settings.hook.hookInstalled
-                      : typeof tool.install_status === "object" ? t.settings.hook.hookNotInstalled
-                      : t.settings.hook.hookNotInstalled}
-                    </span>
-                  </span>
-                  {/* Per-tool Install/Uninstall */}
-                  <div className="flex gap-1.5">
-                    <button
-                      onClick={() => handleInstallOne(tool.id)}
+            {config.cli_tools.map((tool) => {
+              const cliInstalled = cliStatuses[tool.id] === true;
+              const hookInstalled = tool.install_status === "Installed";
+              const hasError = typeof tool.install_status === "object";
+              return (
+                <div
+                  key={tool.id}
+                  id={`cli-hook-${tool.id}`}
+                  className={cn(
+                    "border rounded-sm bg-white/60 hover:bg-white transition-colors",
+                    highlighted.includes(tool.id)
+                      ? "border-accent ring-2 ring-accent/20 bg-accent-dim"
+                      : "border-border-subtle",
+                  )}
+                >
+                  <div className="flex items-center gap-3 px-3 py-2.5">
+                    <input
+                      type="checkbox"
+                      aria-label={tool.name}
+                      checked={tool.enabled}
                       disabled={busy !== null}
-                      className="px-2.5 py-1 text-xs bg-accent text-white rounded-sm hover:bg-accent/90 disabled:opacity-50"
-                    >
-                      {busy === `install:${tool.id}` ? t.settings.hook.installing : t.settings.hook.install}
-                    </button>
+                      onChange={(event) => patchTool(tool.id, { enabled: event.target.checked })}
+                      className="h-3.5 w-3.5 shrink-0 accent-accent"
+                    />
+                    <span className="flex-shrink-0">
+                      {(() => {
+                        const Icon = CLI_ICON_MAP[tool.id];
+                        return Icon ? <Icon size={20} /> : <Terminal size={16} />;
+                      })()}
+                    </span>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-text truncate">{tool.name}</p>
+                      <p className="text-[10px] text-text-muted truncate">
+                        {CLI_VENDORS[tool.id] || tool.id}
+                      </p>
+                    </div>
+                    <span className="flex items-center gap-2 text-[10px] whitespace-nowrap">
+                      <span className={cn(
+                        "px-1.5 py-0.5 rounded-sm",
+                        cliInstalled ? "text-green-600 bg-green-50" : "text-text-muted/50 bg-gray-50",
+                      )}>
+                        {cliInstalled ? t.settings.hook.cliInstalled : t.settings.hook.cliNotInstalled}
+                      </span>
+                      <span className={cn(
+                        "px-1.5 py-0.5 rounded-sm",
+                        hookInstalled ? "text-green-600 bg-green-50"
+                          : hasError ? "text-red-500 bg-red-50"
+                            : "text-text-muted/50 bg-gray-50",
+                      )}>
+                        {hookInstalled ? t.settings.hook.hookInstalled
+                          : hasError ? t.settings.hook.hookError : t.settings.hook.hookNotInstalled}
+                      </span>
+                    </span>
                     <button
-                      onClick={() => handleUninstall([tool.id])}
-                      disabled={busy !== null}
-                      className="px-2.5 py-1 text-xs border border-border-subtle rounded-sm hover:bg-white disabled:opacity-50"
+                      onClick={() => hookInstalled ? handleUninstall([tool.id]) : handleInstallOne(tool.id)}
+                      disabled={busy !== null || (!hookInstalled && !cliInstalled)}
+                      className={cn(
+                        "min-w-14 px-2.5 py-1 text-xs rounded-sm disabled:opacity-40",
+                        hookInstalled
+                          ? "border border-red/15 text-red hover:bg-red/5"
+                          : "bg-accent text-white hover:bg-accent/90",
+                      )}
                     >
-                      {busy === `uninstall:${tool.id}` ? t.settings.hook.uninstalling : t.settings.hook.uninstall}
+                      {busy === `install:${tool.id}` ? t.settings.hook.installing
+                        : busy === `uninstall:${tool.id}` ? t.settings.hook.uninstalling
+                          : hookInstalled ? t.settings.hook.uninstall
+                            : hasError ? t.settings.hook.retry : t.settings.hook.install}
                     </button>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </>
       )}
     </div>
   );

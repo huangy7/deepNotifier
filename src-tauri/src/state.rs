@@ -23,6 +23,17 @@ pub struct ApprovalSession {
 
 pub type ApprovalSessions = Arc<RwLock<std::collections::HashMap<String, ApprovalSession>>>;
 
+/// Last known display context for a CLI conversation. Prompt-only hook events
+/// update this cache without creating a user-facing notification.
+#[derive(Debug, Clone, Default)]
+pub struct CliSessionContext {
+    pub title: Option<String>,
+    pub last_prompt: Option<String>,
+    pub cwd: Option<String>,
+}
+
+pub type CliSessionContexts = Arc<RwLock<std::collections::HashMap<String, CliSessionContext>>>;
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<RwLock<AppConfig>>,
@@ -33,12 +44,16 @@ pub struct AppState {
     pub history: Arc<RwLock<NotificationHistory>>,
     pub timer_state: Arc<RwLock<TimerState>>,
     pub timer_cancel: Arc<RwLock<Option<tokio::sync::oneshot::Sender<()>>>>,
+    /// Serializes timer commands with phase transitions and their side effects.
+    pub timer_operation: Arc<tokio::sync::Mutex<()>>,
     /// Bumped on every start/stop so a superseded tick loop can detect it is stale.
     pub timer_generation: Arc<std::sync::atomic::AtomicU64>,
     pub todo_store: Arc<RwLock<TodoStore>>,
     pub cli_installed_cache: CliStatusCache,
     /// Last notification's source process PID — used for click-to-focus
     pub pending_pid: Arc<RwLock<Option<u32>>>,
-    /// In-flight approval sessions keyed by session_id
+    /// In-flight approval sessions keyed by approval_id (session_id in legacy hooks)
     pub approval_sessions: ApprovalSessions,
+    /// Display metadata keyed by CLI ID and the CLI's real session ID
+    pub cli_session_contexts: CliSessionContexts,
 }

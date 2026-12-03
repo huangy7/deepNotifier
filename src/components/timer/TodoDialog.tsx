@@ -44,10 +44,10 @@ export function TodoDialog({
   const handleSave = () => {
     if (!text.trim()) return;
     onSave(text.trim(), dueDate, {
-      workMins: Math.max(1, Math.round(workMins)),
-      shortBreakMins: Math.max(0, Math.round(shortBreakMins)),
-      longBreakMins: Math.max(0, Math.round(longBreakMins)),
-      rounds: Math.max(1, Math.round(rounds)),
+      workMins: Math.min(1440, Math.max(1, Math.round(workMins))),
+      shortBreakMins: Math.min(1440, Math.max(0, Math.round(shortBreakMins))),
+      longBreakMins: Math.min(1440, Math.max(0, Math.round(longBreakMins))),
+      rounds: Math.min(99, Math.max(1, Math.round(rounds))),
     });
   };
 

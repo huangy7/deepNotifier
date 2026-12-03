@@ -22,6 +22,20 @@ pub async fn show_marquee(
 }
 
 #[tauri::command]
+pub async fn preview_marquee(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    text: String,
+) -> Result<(), String> {
+    let marquee_cfg: MarqueeConfig = {
+        let config = state.config.read().await;
+        config.marquee.clone()
+    };
+    marquee::preview(&app, &text, &marquee_cfg);
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn hide_marquee(app: tauri::AppHandle) -> Result<(), String> {
     marquee::clear_and_park(&app);
     Ok(())

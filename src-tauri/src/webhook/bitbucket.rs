@@ -9,9 +9,7 @@ fn get_repo(payload: &Value) -> &str {
         return name;
     }
     // Bitbucket Server
-    payload["repository"]["name"]
-        .as_str()
-        .unwrap_or("unknown")
+    payload["repository"]["name"].as_str().unwrap_or("unknown")
 }
 
 fn get_actor(payload: &Value) -> &str {
@@ -80,16 +78,12 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
             let branch = changes
                 .and_then(|c| c.first())
                 .and_then(|c| {
-                    c["ref"]["displayId"]
+                    c["ref"]["displayId"].as_str().or(c["ref"]["id"]
                         .as_str()
-                        .or(c["ref"]["id"].as_str().and_then(|r| {
-                            r.strip_prefix("refs/heads/")
-                        }))
+                        .and_then(|r| r.strip_prefix("refs/heads/")))
                 })
                 .unwrap_or("unknown");
-            let commit_count: usize = changes
-                .map(|c| c.len())
-                .unwrap_or(0);
+            let commit_count: usize = changes.map(|c| c.len()).unwrap_or(0);
             (
                 format!("Push to {} ({})", repo, branch),
                 format!("{} pushed {} change(s) to {}", actor, commit_count, branch),
@@ -100,7 +94,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         // --- Cloud: PR ---
         e @ ("pullrequest:created" | "pullrequest:updated" | "pullrequest:approved") => {
             let pr = &payload["pullrequest"];
-            let pr_id = pr["id"].as_u64().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+            let pr_id = pr["id"]
+                .as_u64()
+                .map(|i| i.to_string())
+                .unwrap_or_else(|| "?".into());
             let pr_title = pr["title"].as_str().unwrap_or("(no title)");
             let action = match e {
                 "pullrequest:created" => "created",
@@ -117,7 +114,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
 
         "pullrequest:merged" => {
             let pr = &payload["pullrequest"];
-            let pr_id = pr["id"].as_u64().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+            let pr_id = pr["id"]
+                .as_u64()
+                .map(|i| i.to_string())
+                .unwrap_or_else(|| "?".into());
             let pr_title = pr["title"].as_str().unwrap_or("(no title)");
             (
                 format!("PR #{} merged - {}", pr_id, repo),
@@ -129,7 +129,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         // --- Server: PR ---
         e @ ("pr:opened" | "pr:modified" | "pr:reviewer_approved" | "pr:from_ref_updated") => {
             let pr = &payload["pullRequest"];
-            let pr_id = pr["id"].as_u64().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+            let pr_id = pr["id"]
+                .as_u64()
+                .map(|i| i.to_string())
+                .unwrap_or_else(|| "?".into());
             let pr_title = pr["title"].as_str().unwrap_or("(no title)");
             let action = match e {
                 "pr:opened" => "opened",
@@ -147,7 +150,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
 
         "pr:merged" => {
             let pr = &payload["pullRequest"];
-            let pr_id = pr["id"].as_u64().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+            let pr_id = pr["id"]
+                .as_u64()
+                .map(|i| i.to_string())
+                .unwrap_or_else(|| "?".into());
             let pr_title = pr["title"].as_str().unwrap_or("(no title)");
             (
                 format!("PR #{} merged - {}", pr_id, repo),
@@ -158,7 +164,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
 
         "pr:declined" => {
             let pr = &payload["pullRequest"];
-            let pr_id = pr["id"].as_u64().map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+            let pr_id = pr["id"]
+                .as_u64()
+                .map(|i| i.to_string())
+                .unwrap_or_else(|| "?".into());
             let pr_title = pr["title"].as_str().unwrap_or("(no title)");
             (
                 format!("PR #{} declined - {}", pr_id, repo),
@@ -186,5 +195,6 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         raw_payload: Some(payload.clone()),
         url,
         pid: None,
+        todo: None,
     })
 }

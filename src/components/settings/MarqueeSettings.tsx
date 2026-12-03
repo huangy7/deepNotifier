@@ -6,6 +6,11 @@ import { useI18n } from "@/i18n";
 import { cn } from "@/lib/cn";
 import { api } from "@/lib/tauri";
 import type { MarqueeConfig, MarqueePosition } from "@/types";
+import { MARQUEE_PRESETS, type MarqueePreset } from "@/marquee/presets";
+import { MarqueeArt } from "@/marquee/MarqueeArt";
+import { MarqueeFinish } from "@/marquee/MarqueeFinish";
+import { MoonwindowArt } from "@/marquee/MoonwindowArt";
+import "@/marquee/marquee.css";
 
 interface Props {
   config: MarqueeConfig;
@@ -16,84 +21,28 @@ const FONT_OPTIONS = [
   { value: "sans-serif", label: "System Sans" },
   { value: "'Noto Sans SC', sans-serif", label: "Noto Sans SC" },
   { value: "'Noto Serif SC', Georgia, serif", label: "Noto Serif (Poster)" },
+  { value: "'Noto Serif SC', 'KaiTi', serif", label: "Noto Serif / 楷体" },
   { value: "Impact, 'SimHei', sans-serif", label: "Impact / 黑体" },
   { value: "'Comic Sans MS', 'YouYuan', cursive", label: "Comic / 幼圆" },
-  { value: "'ZCOOL KuaiLe', cursive", label: "ZCOOL KuaiLe" },
-  { value: "'Liu Jian Mao Cao', cursive", label: "Liu Jian Mao Cao" },
-  { value: "'JetBrains Mono', 'Courier New', monospace", label: "JetBrains Mono" },
+  { value: "'ZCOOL KuaiLe', 'Noto Sans SC', cursive", label: "ZCOOL KuaiLe" },
+  { value: "'Liu Jian Mao Cao', 'KaiTi', serif", label: "Liu Jian Mao Cao" },
+  { value: "'JetBrains Mono', 'SimHei', monospace", label: "JetBrains Mono" },
   { value: "Georgia, 'KaiTi', serif", label: "Georgia / 楷体" },
 ];
-
-interface Preset {
-  bg_color: string;
-  text_color: string;
-  font_size: number;
-  font_family: string;
-  opacity: number;
-  icon_before: string;
-  icon_after: string;
-}
-
-const PRESETS: Record<string, Preset> = {
-  poster: {
-    bg_color: "#1a1a2e",
-    text_color: "#e94560",
-    font_size: 22,
-    font_family: "Impact, 'SimHei', sans-serif",
-    opacity: 0.7,
-    icon_before: "⚡",
-    icon_after: "⚡",
-  },
-  anime: {
-    bg_color: "#6c3bd6",
-    text_color: "#ffd700",
-    font_size: 18,
-    font_family: "'ZCOOL KuaiLe', cursive",
-    opacity: 0.7,
-    icon_before: "✨",
-    icon_after: "✨",
-  },
-  professional: {
-    bg_color: "#0d1b2a",
-    text_color: "#e0e1dd",
-    font_size: 17,
-    font_family: "'Noto Serif SC', Georgia, serif",
-    opacity: 0.7,
-    icon_before: "◆",
-    icon_after: "◆",
-  },
-  kawaii: {
-    bg_color: "#ffd1dc",
-    text_color: "#d63384",
-    font_size: 16,
-    font_family: "'Comic Sans MS', 'YouYuan', cursive",
-    opacity: 0.7,
-    icon_before: "🌸",
-    icon_after: "🌸",
-  },
-  transparent: {
-    bg_color: "transparent",
-    text_color: "#ffffff",
-    font_size: 16,
-    font_family: "'Noto Sans SC', sans-serif",
-    opacity: 0.7,
-    icon_before: "",
-    icon_after: "",
-  },
-};
 
 export function MarqueeSettings({ config, onChange }: Props) {
   const t = useI18n();
   const [preview, setPreview] = useState(false);
+  const [previewText, setPreviewText] = useState(t.settings.marquee.previewText);
 
-  const activePreset = Object.entries(PRESETS).find(([, preset]) =>
-    (Object.keys(preset) as (keyof Preset)[]).every(
+  const activePreset = Object.entries(MARQUEE_PRESETS).find(([, preset]) =>
+    (Object.keys(preset) as (keyof MarqueePreset)[]).every(
       (k) => config[k] === preset[k],
     ),
   )?.[0] ?? null;
 
   const applyPreset = (key: string) => {
-    onChange({ ...config, ...PRESETS[key] });
+    onChange({ ...config, ...MARQUEE_PRESETS[key] });
   };
 
   const patch = (partial: Partial<MarqueeConfig>) =>
@@ -101,12 +50,23 @@ export function MarqueeSettings({ config, onChange }: Props) {
 
   const togglePreview = (on: boolean) => {
     setPreview(on);
-    if (on) {
-      api.showMarquee(t.settings.marquee.previewText);
-    } else {
-      api.hideMarquee();
-    }
+    if (!on) api.hideMarquee();
   };
+
+  useEffect(() => {
+    return () => {
+      api.hideMarquee();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!preview) return;
+    const timer = setTimeout(() => {
+      const text = previewText.trim() || t.settings.marquee.previewText;
+      api.previewMarquee(text).catch(() => {});
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [preview, previewText, t.settings.marquee.previewText]);
 
   // While the preview bar is on screen, re-apply config changes live
   // (debounced: slider drags fire onChange continuously). Without this the
@@ -123,12 +83,20 @@ export function MarqueeSettings({ config, onChange }: Props) {
   return (
     <div className="space-y-5">
       {/* Preview */}
-      <div className="flex items-center justify-between p-3 rounded-sm border border-border-subtle bg-white/50">
-        <div>
+      <div className="space-y-3 p-3 rounded-sm border border-border-subtle bg-white/50">
+        <div className="flex items-center justify-between">
           <p className="text-sm font-medium">{t.settings.marquee.preview}</p>
-          <p className="text-xs text-text-muted mt-0.5">{t.settings.marquee.previewText}</p>
+          <Toggle checked={preview} onChange={togglePreview} />
         </div>
-        <Toggle checked={preview} onChange={togglePreview} />
+        <div>
+          <p className="text-xs text-text-muted mb-1">{t.settings.marquee.previewContent}</p>
+          <Input
+            value={previewText}
+            onChange={(event) => setPreviewText(event.target.value)}
+            placeholder={t.settings.marquee.previewPlaceholder}
+            maxLength={500}
+          />
+        </div>
       </div>
 
       {/* Preset Themes */}
@@ -143,31 +111,43 @@ export function MarqueeSettings({ config, onChange }: Props) {
             </span>
           )}
         </div>
-        <div className="grid grid-cols-5 gap-2">
-          {Object.entries(PRESETS).map(([key, preset]) => (
+        <div className="grid grid-cols-3 gap-2.5">
+          {Object.entries(MARQUEE_PRESETS).map(([key, preset]) => (
             <button
               key={key}
               onClick={() => applyPreset(key)}
               className={cn(
-                "flex flex-col items-center gap-1.5 p-2 rounded-sm border transition-all duration-150",
-                "hover:border-accent/40 hover:shadow-sm",
+                "flex flex-col items-center gap-2 p-2 rounded-md border bg-white/45 transition-all duration-150",
+                "hover:border-accent/40 hover:shadow-sm hover:-translate-y-0.5",
                 activePreset === key
                   ? "border-accent ring-1 ring-accent/20"
                   : "border-border-subtle",
               )}
             >
               <span
-                className="w-full h-7 rounded-sm flex items-center justify-center text-[11px] font-medium"
+                className={`marquee-theme-preview marquee-${preset.style}`}
                 style={{
-                  backgroundColor:
-                    preset.bg_color === "transparent" ? "#222" : preset.bg_color,
-                  color: preset.text_color,
-                  fontFamily: preset.font_family,
-                }}
+                  "--marquee-opacity": preset.opacity,
+                  "--user-bg": preset.bg_color,
+                  "--user-text": preset.text_color,
+                  "--user-font": preset.font_family,
+                } as React.CSSProperties}
               >
-                {(preset.icon_before || "") + "Aa" + (preset.icon_after || "")}
+                <span className="marquee-item">
+                  <span className="marquee-visuals" aria-hidden="true">
+                    {preset.style === "moonwindow" ? (
+                      <MoonwindowArt />
+                    ) : (
+                      <>
+                        <MarqueeArt style={preset.style} />
+                        <MarqueeFinish style={preset.style} />
+                      </>
+                    )}
+                  </span>
+                  <span className="marquee-text">滚动字幕</span>
+                </span>
               </span>
-              <span className="text-[10px] text-text-muted leading-tight text-center">
+              <span className="text-[11px] text-text-secondary leading-tight text-center">
                 {t.settings.marquee.presets[key as keyof typeof t.settings.marquee.presets]}
               </span>
             </button>
@@ -246,26 +226,6 @@ export function MarqueeSettings({ config, onChange }: Props) {
             type="number"
             value={config.font_size}
             onChange={(e) => patch({ font_size: Number(e.target.value) || 16 })}
-          />
-        </div>
-      </div>
-
-      {/* Icon Before / After */}
-      <div className="grid grid-cols-2 gap-4">
-        <div>
-          <p className="text-xs text-text-muted mb-1">{t.settings.marquee.iconBefore}</p>
-          <Input
-            value={config.icon_before}
-            onChange={(e) => patch({ icon_before: e.target.value })}
-            placeholder={t.settings.marquee.iconPlaceholder}
-          />
-        </div>
-        <div>
-          <p className="text-xs text-text-muted mb-1">{t.settings.marquee.iconAfter}</p>
-          <Input
-            value={config.icon_after}
-            onChange={(e) => patch({ icon_after: e.target.value })}
-            placeholder={t.settings.marquee.iconPlaceholder}
           />
         </div>
       </div>

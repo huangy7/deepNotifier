@@ -2,14 +2,38 @@ use std::io::Write;
 use std::path::Path;
 
 pub const KLAUDIO_SOUNDS: &[(&str, &[u8])] = &[
-    ("klaudio-minimal-zen-notification", include_bytes!("../../resources/sounds/klaudio-minimal-zen-notification.wav")),
-    ("klaudio-minimal-zen-stop", include_bytes!("../../resources/sounds/klaudio-minimal-zen-stop.wav")),
-    ("klaudio-retro-8bit-notification", include_bytes!("../../resources/sounds/klaudio-retro-8bit-notification.wav")),
-    ("klaudio-retro-8bit-stop", include_bytes!("../../resources/sounds/klaudio-retro-8bit-stop.wav")),
-    ("klaudio-sci-fi-terminal-notification", include_bytes!("../../resources/sounds/klaudio-sci-fi-terminal-notification.wav")),
-    ("klaudio-sci-fi-terminal-stop", include_bytes!("../../resources/sounds/klaudio-sci-fi-terminal-stop.wav")),
-    ("klaudio-victory-fanfare-notification", include_bytes!("../../resources/sounds/klaudio-victory-fanfare-notification.wav")),
-    ("klaudio-victory-fanfare-stop", include_bytes!("../../resources/sounds/klaudio-victory-fanfare-stop.wav")),
+    (
+        "klaudio-minimal-zen-notification",
+        include_bytes!("../../resources/sounds/klaudio-minimal-zen-notification.wav"),
+    ),
+    (
+        "klaudio-minimal-zen-stop",
+        include_bytes!("../../resources/sounds/klaudio-minimal-zen-stop.wav"),
+    ),
+    (
+        "klaudio-retro-8bit-notification",
+        include_bytes!("../../resources/sounds/klaudio-retro-8bit-notification.wav"),
+    ),
+    (
+        "klaudio-retro-8bit-stop",
+        include_bytes!("../../resources/sounds/klaudio-retro-8bit-stop.wav"),
+    ),
+    (
+        "klaudio-sci-fi-terminal-notification",
+        include_bytes!("../../resources/sounds/klaudio-sci-fi-terminal-notification.wav"),
+    ),
+    (
+        "klaudio-sci-fi-terminal-stop",
+        include_bytes!("../../resources/sounds/klaudio-sci-fi-terminal-stop.wav"),
+    ),
+    (
+        "klaudio-victory-fanfare-notification",
+        include_bytes!("../../resources/sounds/klaudio-victory-fanfare-notification.wav"),
+    ),
+    (
+        "klaudio-victory-fanfare-stop",
+        include_bytes!("../../resources/sounds/klaudio-victory-fanfare-stop.wav"),
+    ),
 ];
 
 /// Extract embedded Klaudio WAV files to the config sounds directory.
@@ -39,7 +63,11 @@ pub fn extract_to(sounds_dir: &Path) {
         }
     }
     if written > 0 {
-        tracing::info!("Extracted {} Klaudio sound(s) to {}", written, sounds_dir.display());
+        tracing::info!(
+            "Extracted {} Klaudio sound(s) to {}",
+            written,
+            sounds_dir.display()
+        );
     }
     if skipped > 0 {
         tracing::debug!("{} Klaudio sound(s) already present", skipped);

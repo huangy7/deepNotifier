@@ -5,14 +5,22 @@ import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/tauri";
 import { Volume2 } from "lucide-react";
-import type { TimerConfig } from "@/types";
+import type { TimerConfig, TodoConfig } from "@/types";
 
 interface Props {
   config: TimerConfig;
+  todoConfig: TodoConfig;
   onChange: (config: TimerConfig) => void;
+  onTodoChange: (config: TodoConfig) => void;
 }
 
-export function PomodoroSettings({ config, onChange }: Props) {
+function boundedNumber(value: string, fallback: number, min: number, max: number) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(parsed)));
+}
+
+export function PomodoroSettings({ config, todoConfig, onChange, onTodoChange }: Props) {
   const t = useI18n();
   const [sounds, setSounds] = useState<string[]>(["chime", "ping", "bell", "alarm"]);
 
@@ -27,32 +35,40 @@ export function PomodoroSettings({ config, onChange }: Props) {
           <p className="text-xs text-text-muted mb-1">{t.settings.pomodoro.workMin}</p>
           <Input
             type="number"
+            min={1}
+            max={1440}
             value={config.pomodoro_work_mins}
-            onChange={(e) => onChange({ ...config, pomodoro_work_mins: Number(e.target.value) || 25 })}
+            onChange={(e) => onChange({ ...config, pomodoro_work_mins: boundedNumber(e.target.value, 25, 1, 1440) })}
           />
         </div>
         <div>
           <p className="text-xs text-text-muted mb-1">{t.settings.pomodoro.shortBreakMin}</p>
           <Input
             type="number"
+            min={0}
+            max={1440}
             value={config.pomodoro_short_break_mins}
-            onChange={(e) => onChange({ ...config, pomodoro_short_break_mins: Number(e.target.value) || 1 })}
+            onChange={(e) => onChange({ ...config, pomodoro_short_break_mins: boundedNumber(e.target.value, 1, 0, 1440) })}
           />
         </div>
         <div>
           <p className="text-xs text-text-muted mb-1">{t.settings.pomodoro.longBreakMin}</p>
           <Input
             type="number"
+            min={0}
+            max={1440}
             value={config.pomodoro_long_break_mins}
-            onChange={(e) => onChange({ ...config, pomodoro_long_break_mins: Number(e.target.value) || 0 })}
+            onChange={(e) => onChange({ ...config, pomodoro_long_break_mins: boundedNumber(e.target.value, 0, 0, 1440) })}
           />
         </div>
         <div>
           <p className="text-xs text-text-muted mb-1">{t.settings.pomodoro.rounds}</p>
           <Input
             type="number"
+            min={1}
+            max={99}
             value={config.pomodoro_rounds}
-            onChange={(e) => onChange({ ...config, pomodoro_rounds: Number(e.target.value) || 4 })}
+            onChange={(e) => onChange({ ...config, pomodoro_rounds: boundedNumber(e.target.value, 4, 1, 99) })}
           />
         </div>
       </div>
@@ -93,6 +109,17 @@ export function PomodoroSettings({ config, onChange }: Props) {
           </div>
           <Toggle checked={config.auto_start_work} onChange={(v) => onChange({ ...config, auto_start_work: v })} />
         </div>
+      </div>
+
+      <div className="flex items-center justify-between border-t border-border-subtle pt-4">
+        <div>
+          <p className="text-sm font-medium">{t.settings.notifications.autoAddTodo}</p>
+          <p className="text-xs text-text-muted mt-0.5">{t.settings.notifications.autoAddTodoDesc}</p>
+        </div>
+        <Toggle
+          checked={todoConfig.auto_add}
+          onChange={(enabled) => onTodoChange({ ...todoConfig, auto_add: enabled })}
+        />
       </div>
     </div>
   );

@@ -51,6 +51,11 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir("../../../../target/sherpa-onnx-prebuilt/jniLibs")
+        }
+    }
 }
 
 rust {

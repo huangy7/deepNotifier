@@ -8,5 +8,7 @@ pub mod sound;
 pub mod toast;
 #[cfg(desktop)]
 pub mod tray;
+#[cfg(any(desktop, mobile))]
+pub mod tts;
 #[cfg(desktop)]
 pub mod window_focus;

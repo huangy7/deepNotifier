@@ -18,7 +18,14 @@ fn default_v() -> u8 {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerMessage {
-    /// First message after connect. `missed_events` tells the client how many
+    /// Sent on an unauthenticated connection to tell the client which
+    /// credential flow the server requires before device registration.
+    AuthRequired {
+        #[serde(default = "default_v")]
+        v: u8,
+        method: ServerAuthMethod,
+    },
+    /// First message after an authenticated connection. `missed_events` tells the client how many
     /// events arrived while it was offline; the client then back-fills via
     /// `GET /api/v1/events?since=<last local timestamp>`.
     Hello {
@@ -68,6 +75,14 @@ pub enum ClientMessage {
     },
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerAuthMethod {
+    #[default]
+    Token,
+    Basic,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
@@ -85,9 +100,24 @@ pub struct RegisterDeviceRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthTokenResponse {
+    pub api_token: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserInfo {
+    #[serde(default)]
+    pub username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisterDeviceResponse {
     pub device_id: String,
     pub ws_token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<UserInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

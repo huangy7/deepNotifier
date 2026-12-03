@@ -14,9 +14,11 @@ interface Props {
   onToggle: (id: string) => void;
   onRemove: (id: string) => void;
   currentTaskId?: string;
-  onStart: (id: string) => void;
-  onEditTask: (id: string) => void;
+  onStart?: (id: string) => void;
+  startDisabled?: boolean;
+  onEditTask?: (id: string) => void;
   getPomodoroCount?: (id: string) => number;
+  showTimerActions?: boolean;
 }
 
 export function TodoList({
@@ -28,8 +30,10 @@ export function TodoList({
   onRemove,
   currentTaskId,
   onStart,
+  startDisabled = false,
   onEditTask,
   getPomodoroCount,
+  showTimerActions = true,
 }: Props) {
   const t = useI18n();
   const [newText, setNewText] = useState("");
@@ -52,13 +56,13 @@ export function TodoList({
   return (
     <div className="flex flex-col h-full space-y-3">
       {/* Inline add bar */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 max-sm:flex-wrap">
         <Input
           value={newText}
           onChange={(e) => setNewText(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && handleAdd()}
           placeholder={t.pomodoro.todoPlaceholder}
-          className="flex-1 text-xs"
+          className="flex-1 text-xs max-sm:w-full max-sm:flex-none"
         />
         <div className="relative flex items-center">
           <input
@@ -154,7 +158,7 @@ export function TodoList({
 
                 <span
                   className={cn(
-                    "flex-1 text-xs truncate",
+                    "flex-1 text-xs truncate max-sm:whitespace-normal max-sm:break-words",
                     todo.completed && "line-through text-text-muted",
                   )}
                 >
@@ -179,7 +183,7 @@ export function TodoList({
                   </span>
                 )}
 
-                {!todo.completed && (
+                {!todo.completed && showTimerActions && onEditTask && onStart && (
                   <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
                     <button
                       onClick={(e) => {
@@ -196,7 +200,8 @@ export function TodoList({
                         e.stopPropagation();
                         onStart(todo.id);
                       }}
-                      className="px-2 py-0.5 rounded-sm text-[10px] font-medium bg-accent text-white hover:bg-accent-glow transition-colors"
+                      disabled={startDisabled}
+                      className="px-2 py-0.5 rounded-sm text-[10px] font-medium bg-accent text-white hover:bg-accent-glow transition-colors disabled:opacity-50 disabled:pointer-events-none"
                     >
                       <Play size={10} className="inline mr-0.5" />
                       {t.pomodoro.start}
@@ -209,7 +214,7 @@ export function TodoList({
                     e.stopPropagation();
                     onRemove(todo.id);
                   }}
-                  className="shrink-0 text-text-muted hover:text-red opacity-0 group-hover:opacity-100 transition-all"
+                  className="shrink-0 text-text-muted hover:text-red opacity-0 group-hover:opacity-100 transition-all max-sm:flex max-sm:h-8 max-sm:w-8 max-sm:items-center max-sm:justify-center max-sm:opacity-100"
                 >
                   <Trash2 size={12} />
                 </button>

@@ -1,6 +1,13 @@
 import type { SVGProps } from "react";
+import antigravityIconUrl from "./assets/antigravity.svg";
+import codeBuddyIconUrl from "./assets/codebuddy.svg";
+import codexIconUrl from "./assets/codex.svg";
+import kiroIconUrl from "./assets/kiro.svg";
+import openCodeIconUrl from "./assets/opencode.svg";
+import qoderIconUrl from "./assets/qoder.svg";
+import workBuddyIconUrl from "./assets/workbuddy.svg";
 
-type IconProps = SVGProps<SVGSVGElement> & { size?: number };
+type IconProps = SVGProps<SVGSVGElement> & { size?: number; title?: string };
 
 // Claude icon — from simple-icons (CC0), official Anthropic Claude brand mark
 // https://raw.githubusercontent.com/simple-icons/simple-icons/master/icons/claude.svg
@@ -13,40 +20,14 @@ export function ClaudeIcon(props: IconProps) {
   );
 }
 
-// Codex — OpenAI brand hexagon (used by Codex CLI, no separate CLI logo exists)
-export function CodexIcon(props: IconProps) {
-  return (
-    <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width={props.size ?? 20} height={props.size ?? 20} {...props}>
-      <title>Codex</title>
-      <path fill="#10A37F" d="M11.99.867 1.195 6.932v12.136L11.99 25.07l10.795-6.002V6.932L11.99.867Zm-6.908 8.36a1.64 1.64 0 0 1 2.07-.644c.689.284 1.02.965.74 1.655-.269.666-.95 1.008-1.62.754a1.2 1.2 0 0 1-.764-.529l-.017-.025a1.19 1.19 0 0 1-.409-1.211Zm.81 4.918-.07-.026a1.19 1.19 0 0 1 .897.01c.663.258.973.952.69 1.61a1.201 1.201 0 0 1-1.587.701v-.001a1.201 1.201 0 0 1-.69-1.61 1.2 1.2 0 0 1 .164-.284l-.074.043a1.2 1.2 0 0 1 .67-.443Zm7.207 7.822a1.21 1.21 0 0 1-.913.182 1.2 1.2 0 0 1-.782-.536 1.198 1.198 0 0 1 1.512-1.674 1.2 1.2 0 0 1 .523.407c.187.246.264.57.209.875a1.2 1.2 0 0 1-.549.746Zm3.498-1.385a1.19 1.19 0 0 1-1.157-.334 1.22 1.22 0 0 1-.316-.558 1.204 1.204 0 0 1 1.534-1.435 1.2 1.2 0 0 1 .698.587 1.196 1.196 0 0 1-.76 1.74Zm.337-3.506a1.196 1.196 0 0 1-1.592.278 1.2 1.2 0 0 1-.51-.509 1.194 1.194 0 0 1 .177-1.357 1.2 1.2 0 0 1 .845-.425 1.2 1.2 0 0 1 .917.237 1.2 1.2 0 0 1 .44.847 1.2 1.2 0 0 1-.277.929Zm.434-3.965a1.198 1.198 0 0 1-1.543-1.008 1.22 1.22 0 0 1 .098-.64 1.202 1.202 0 0 1 1.946-.334 1.197 1.197 0 0 1 .154 1.246 1.2 1.2 0 0 1-.655.736Z"/>
-    </svg>
-  );
+// Codex — brand SVG from LobeHub Icons.
+export function CodexIcon({ size = 20, title = "Codex" }: IconProps) {
+  return <img src={codexIconUrl} alt={title} width={size} height={size} draggable={false} />;
 }
 
-// OpenCode — official logo SVG from GitHub (MIT license)
-// https://raw.githubusercontent.com/anomalyco/opencode/dev/packages/console/app/src/asset/logo-ornate-light.svg
-export function OpenCodeIcon(props: IconProps) {
-  return (
-    <svg viewBox="0 0 234 42" fill="none" xmlns="http://www.w3.org/2000/svg" width={props.size ?? 20} height={(props.size ?? 20) * 42 / 234} {...props}>
-      <title>OpenCode</title>
-      <path d="M18 30H6V18H18V30Z" fill="#CFCECD"/>
-      <path d="M18 12H6V30H18V12ZM24 36H0V6H24V36Z" fill="#656363"/>
-      <path d="M48 30H36V18H48V30Z" fill="#CFCECD"/>
-      <path d="M36 30H48V12H36V30ZM54 36H36V42H30V6H54V36Z" fill="#656363"/>
-      <path d="M84 24V30H66V24H84Z" fill="#CFCECD"/>
-      <path d="M84 24H66V30H84V36H60V6H84V24ZM66 18H78V12H66V18Z" fill="#656363"/>
-      <path d="M108 36H96V18H108V36Z" fill="#CFCECD"/>
-      <path d="M108 12H96V36H90V6H108V12ZM114 36H108V12H114V36Z" fill="#656363"/>
-      <path d="M144 30H126V18H144V30Z" fill="#CFCECD"/>
-      <path d="M144 12H126V30H144V36H120V6H144V12Z" fill="#211E1E"/>
-      <path d="M168 30H156V18H168V30Z" fill="#CFCECD"/>
-      <path d="M168 12H156V30H168V12ZM174 36H150V6H174V36Z" fill="#211E1E"/>
-      <path d="M198 30H186V18H198V30Z" fill="#CFCECD"/>
-      <path d="M198 12H186V30H198V12ZM204 36H180V6H198V0H204V36Z" fill="#211E1E"/>
-      <path d="M234 24V30H216V24H234Z" fill="#CFCECD"/>
-      <path d="M216 12V18H228V12H216ZM234 24H216V30H234V36H210V6H234V24Z" fill="#211E1E"/>
-    </svg>
-  );
+// OpenCode — brand mark from LobeHub Icons.
+export function OpenCodeIcon({ size = 20, title = "OpenCode" }: IconProps) {
+  return <img src={openCodeIconUrl} alt={title} width={size} height={size} draggable={false} />;
 }
 
 // Google Gemini — from simple-icons (CC0), official Google Gemini icon
@@ -66,47 +47,29 @@ export function GeminiIcon(props: IconProps) {
   );
 }
 
-// Kiro — based on official kiro-icon.png from their GitHub (no SVG available)
-// https://github.com/kirodotdev/Kiro/blob/main/assets/kiro-icon.png
-export function KiroIcon(props: IconProps) {
-  return (
-    <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width={props.size ?? 20} height={props.size ?? 20} {...props}>
-      <title>Kiro</title>
-      <path fill="#FF9900" d="M13.5.5 5.2 13.8h4.5L7 23.5 15.5 10h-4.5L13.5.5Z"/>
-      <path fill="#FFB84D" d="M12.8 1 5.1 13h4l-2.5 9.5L15 10.5h-4L12.8 1Z"/>
-    </svg>
-  );
+// Antigravity — color brand SVG from LobeHub Icons.
+export function AntigravityIcon({ size = 20, title = "Antigravity" }: IconProps) {
+  return <img src={antigravityIconUrl} alt={title} width={size} height={size} draggable={false} />;
 }
 
-// CodeBuddy (Tencent) — based on VS Code extension icon, no official public SVG
-// https://marketplace.visualstudio.com/items?itemName=Tencent-Cloud.coding-copilot
-export function CodeBuddyIcon(props: IconProps) {
-  return (
-    <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width={props.size ?? 20} height={props.size ?? 20} {...props}>
-      <title>CodeBuddy</title>
-      <defs>
-        <linearGradient id="cb-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#0052D9"/>
-          <stop offset="1" stopColor="#0066FF"/>
-        </linearGradient>
-      </defs>
-      <rect x="2" y="3" width="20" height="15" rx="3" fill="url(#cb-grad)"/>
-      <path d="M7 18l5 3 5-3H7Z" fill="url(#cb-grad)"/>
-      <path d="M7.5 8h3.5M7.5 11h6M7.5 14h4" stroke="white" strokeWidth="1.2" strokeLinecap="round"/>
-    </svg>
-  );
+// Kiro — color brand SVG from LobeHub Icons.
+export function KiroIcon({ size = 20, title = "Kiro" }: IconProps) {
+  return <img src={kiroIconUrl} alt={title} width={size} height={size} draggable={false} />;
 }
 
-// Qoder — no official SVG/PNG logo found on docs.qoder.com or qoder.com
-export function QoderIcon(props: IconProps) {
-  return (
-    <svg role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg" width={props.size ?? 20} height={props.size ?? 20} {...props}>
-      <title>Qoder</title>
-      <circle cx="11" cy="11" r="9" fill="#7C3AED"/>
-      <path d="M8.5 8.5h3.5c1.2 0 2 .8 2 2s-.8 2-2 2H8.5V8.5ZM8.5 12.5h4v2h-4v-2Z" fill="white"/>
-      <path d="M15 15l4.5 4.5" stroke="#7C3AED" strokeWidth="2.5" strokeLinecap="round"/>
-    </svg>
-  );
+// CodeBuddy — color brand SVG from LobeHub Icons.
+export function CodeBuddyIcon({ size = 20, title = "CodeBuddy" }: IconProps) {
+  return <img src={codeBuddyIconUrl} alt={title} width={size} height={size} draggable={false} />;
+}
+
+// WorkBuddy — official green mascot icon from the WorkBuddy website.
+export function WorkBuddyIcon({ size = 20, title = "WorkBuddy" }: IconProps) {
+  return <img src={workBuddyIconUrl} alt={title} width={size} height={size} draggable={false} />;
+}
+
+// Qoder — color brand SVG from LobeHub Icons.
+export function QoderIcon({ size = 20, title = "Qoder" }: IconProps) {
+  return <img src={qoderIconUrl} alt={title} width={size} height={size} draggable={false} />;
 }
 
 // Kimi Code — Moonshot AI, simple monogram (no official SVG logo published)
@@ -137,8 +100,10 @@ export const CLI_ICON_MAP: Record<string, React.FC<IconProps>> = {
   codex: CodexIcon,
   opencode: OpenCodeIcon,
   gemini: GeminiIcon,
+  antigravity: AntigravityIcon,
   kiro: KiroIcon,
   codebuddy: CodeBuddyIcon,
+  workbuddy: WorkBuddyIcon,
   qoder: QoderIcon,
   kimi: KimiIcon,
   deepseek: DeepSeekIcon,

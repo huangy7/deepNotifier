@@ -1,3 +1,4 @@
+use dn_core::ServerAuthMethod;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -46,7 +47,9 @@ fn default_timeout() -> u64 {
 pub struct GeneralConfig {
     #[serde(default = "default_language")]
     pub language: String,
-    pub mode: NotificationMode,
+    /// Legacy startup mode, consumed once during config migration.
+    #[serde(default, skip_serializing)]
+    pub mode: Option<NotificationMode>,
     pub run_on_startup: bool,
     pub minimize_to_tray: bool,
     pub close_to_tray: bool,
@@ -56,7 +59,7 @@ impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             language: default_language(),
-            mode: NotificationMode::Push,
+            mode: None,
             run_on_startup: false,
             minimize_to_tray: true,
             close_to_tray: true,
@@ -156,12 +159,20 @@ pub struct PollEndpoint {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum HttpMethod {
     #[default]
     GET,
     POST,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TtsEngine {
+    #[default]
+    System,
+    Kokoro,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,6 +181,8 @@ pub struct NotificationConfig {
     pub sound_enabled: bool,
     pub sound_file: String,
     pub sound_volume: f32,
+    pub tts_enabled: bool,
+    pub tts_engine: TtsEngine,
     pub marquee_enabled: bool,
     pub tray_enabled: bool,
     pub max_history: usize,
@@ -185,6 +198,8 @@ impl Default for NotificationConfig {
             sound_enabled: true,
             sound_file: "ping".into(),
             sound_volume: 0.7,
+            tts_enabled: false,
+            tts_engine: TtsEngine::System,
             marquee_enabled: true,
             tray_enabled: true,
             max_history: 500,
@@ -269,13 +284,12 @@ impl Default for TimerConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MarqueeConfig {
+    pub style: String,
     pub position: MarqueePosition,
     pub speed: u32,
     pub height: u32,
     pub font_size: u32,
     pub font_family: String,
-    pub icon_before: String,
-    pub icon_after: String,
     pub bg_color: String,
     pub text_color: String,
     pub opacity: f32,
@@ -300,16 +314,15 @@ impl MarqueeConfig {
 impl Default for MarqueeConfig {
     fn default() -> Self {
         Self {
+            style: "minimal".into(),
             position: MarqueePosition::Top,
             speed: 100,
-            height: 40,
+            height: 52,
             font_size: 16,
-            font_family: "sans-serif".into(),
-            icon_before: String::new(),
-            icon_after: String::new(),
-            bg_color: "#1e3a5f".into(),
-            text_color: "#ffffff".into(),
-            opacity: 0.9,
+            font_family: "'Noto Sans SC', sans-serif".into(),
+            bg_color: "#090a0d".into(),
+            text_color: "#f5f5f2".into(),
+            opacity: 0.76,
             duration_secs: 30,
             tracks: 2,
         }
@@ -341,12 +354,33 @@ pub struct TodoPullEndpoint {
     pub body: Option<String>,
 }
 
-fn default_true() -> bool { true }
-fn default_pull_interval() -> u64 { 86400 }
+fn default_true() -> bool {
+    true
+}
+fn default_pull_interval() -> u64 {
+    86400
+}
 
-fn default_stop_sound() -> String { "klaudio-minimal-zen-stop".into() }
-fn default_notification_sound() -> String { "klaudio-sci-fi-terminal-notification".into() }
-fn default_approval_sound() -> String { "klaudio-retro-8bit-notification".into() }
+fn default_stop_sound() -> String {
+    "klaudio-minimal-zen-stop".into()
+}
+fn default_notification_sound() -> String {
+    "klaudio-sci-fi-terminal-notification".into()
+}
+fn default_approval_sound() -> String {
+    "klaudio-retro-8bit-notification".into()
+}
+fn default_show_prompt() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CliReminderState {
+    pub notified: bool,
+    pub never_remind: bool,
+    pub snoozed_until: Option<chrono::DateTime<chrono::Utc>>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -354,20 +388,29 @@ pub struct HookConfig {
     pub enabled: bool,
     pub cli_tools: Vec<CliToolConfig>,
     pub approval_timeout_secs: u32,
+    #[serde(default)]
+    pub show_project_name: bool,
+    #[serde(default = "default_show_prompt")]
+    pub show_prompt: bool,
     // Shared hook notification settings (applied to all CLI tools)
+    pub on_stop_popup: bool,
     pub on_stop_sound: bool,
     #[serde(default = "default_stop_sound")]
     pub stop_sound_file: String,
     pub on_stop_marquee: bool,
+    pub on_notification_popup: bool,
     pub on_notification_sound: bool,
     #[serde(default = "default_notification_sound")]
     pub notification_sound_file: String,
     pub on_notification_marquee: bool,
     pub approval_timeout_enabled: bool,
+    pub approval_timeout_popup_enabled: bool,
     #[serde(default)]
     pub approval_timeout_sound_enabled: bool,
     #[serde(default = "default_approval_sound")]
     pub approval_timeout_sound_file: String,
+    pub approval_timeout_marquee_enabled: bool,
+    pub reminder_states: HashMap<String, CliReminderState>,
 }
 
 impl Default for HookConfig {
@@ -376,15 +419,22 @@ impl Default for HookConfig {
             enabled: false,
             cli_tools: default_cli_tools(),
             approval_timeout_secs: 120,
+            show_project_name: false,
+            show_prompt: true,
+            on_stop_popup: true,
             on_stop_sound: true,
             stop_sound_file: default_stop_sound(),
             on_stop_marquee: true,
+            on_notification_popup: true,
             on_notification_sound: true,
             notification_sound_file: default_notification_sound(),
             on_notification_marquee: true,
             approval_timeout_enabled: false,
+            approval_timeout_popup_enabled: true,
             approval_timeout_sound_enabled: true,
             approval_timeout_sound_file: default_approval_sound(),
+            approval_timeout_marquee_enabled: false,
+            reminder_states: HashMap::new(),
         }
     }
 }
@@ -422,8 +472,10 @@ pub(crate) fn default_cli_tools() -> Vec<CliToolConfig> {
         base("codex", "Codex"),
         base("kiro", "Kiro"),
         base("codebuddy", "CodeBuddy"),
+        base("workbuddy", "WorkBuddy"),
         base("qoder", "Qoder"),
         base("gemini", "Gemini CLI"),
+        base("antigravity", "Antigravity"),
         base("kimi", "Kimi Code"),
         base("deepseek", "DeepSeek"),
     ]
@@ -432,6 +484,8 @@ pub(crate) fn default_cli_tools() -> Vec<CliToolConfig> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TodoConfig {
+    #[serde(default = "default_true")]
+    pub auto_add: bool,
     pub pull_enabled: bool,
     #[serde(default)]
     pub pull_endpoints: Vec<TodoPullEndpoint>,
@@ -442,6 +496,7 @@ pub struct TodoConfig {
 impl Default for TodoConfig {
     fn default() -> Self {
         Self {
+            auto_add: true,
             pull_enabled: false,
             pull_endpoints: vec![],
             push_enabled: false,
@@ -457,6 +512,8 @@ pub struct ServerConfig {
     pub server_url: String,
     /// User-level API token issued by the server (docs/protocol-v1.md).
     pub api_token: String,
+    /// Authentication UI used when obtaining or replacing the API token.
+    pub auth_method: ServerAuthMethod,
     /// Device credentials obtained from POST /api/v1/devices. Empty = not registered.
     pub device_id: String,
     pub ws_token: String,
@@ -464,6 +521,9 @@ pub struct ServerConfig {
     pub push_token: String,
     /// Connect automatically at startup.
     pub auto_connect: bool,
+    /// Optional user profile returned during device registration.
+    pub username: String,
+    pub display_name: String,
 }
 
 impl Default for ServerConfig {
@@ -471,10 +531,13 @@ impl Default for ServerConfig {
         Self {
             server_url: String::new(),
             api_token: String::new(),
+            auth_method: ServerAuthMethod::Token,
             device_id: String::new(),
             ws_token: String::new(),
             push_token: String::new(),
             auto_connect: true,
+            username: String::new(),
+            display_name: String::new(),
         }
     }
 }

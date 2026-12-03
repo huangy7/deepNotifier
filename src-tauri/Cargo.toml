@@ -27,7 +27,7 @@ serde_yaml = "0.9"
 toml = "0.8"
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
 tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
 futures-util = "0.3"
 url = "2"
@@ -41,7 +41,16 @@ tracing-subscriber = "0.3"
 dirs = "6"
 thiserror = "2"
 
-[target.'cfg(windows)'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "android"))'.dependencies]
 rodio = "0.20"
+sherpa-onnx = "2.0.3"
+tar = "0.4"
+bzip2 = "0.5"
+
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.62.2", features = ["Win32_UI_WindowsAndMessaging", "Win32_Foundation", "Win32_System", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Threading", "Win32_Graphics_Dwm"] }
 ntapi = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"

@@ -40,7 +40,11 @@ mod tests {
         let result = mac.finalize();
         let sig = hex::encode(result.into_bytes());
 
-        assert!(verify_github_signature(secret, payload, &format!("sha256={}", sig)));
+        assert!(verify_github_signature(
+            secret,
+            payload,
+            &format!("sha256={}", sig)
+        ));
         assert!(!verify_github_signature(secret, payload, "sha256=invalid"));
     }
 

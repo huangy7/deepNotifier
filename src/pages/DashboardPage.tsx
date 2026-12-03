@@ -1,24 +1,86 @@
-import { useEffect, useState, useRef } from "react";
-import { Bell, BellOff, Zap } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bell, BellOff, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 import { useNotifications } from "@/hooks/useNotifications";
 import { useDnd } from "@/hooks/useDnd";
+import { usePlatform } from "@/hooks/usePlatform";
 import { useI18n } from "@/i18n";
-import { NotificationItem } from "@/components/notifications/NotificationItem";
+import {
+  NotificationDetailSheet,
+  NotificationItem,
+} from "@/components/notifications/NotificationItem";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/cn";
+import { api, onEvent } from "@/lib/tauri";
+import type { NotificationEvent, NotificationSource, ServerStatus } from "@/types";
+
+function sourceToString(s: NotificationSource): string {
+  if (typeof s === "object" && "Poll" in s) return s.Poll.endpoint_name;
+  if (typeof s === "object" && "Hook" in s) return `Hook: ${s.Hook.cli_name}`;
+  return s;
+}
+
+function MobileConnectionStatus() {
+  const t = useI18n();
+  const navigate = useNavigate();
+  const [status, setStatus] = useState<ServerStatus | null>(null);
+
+  useEffect(() => {
+    api.getMobileServerStatus().then(setStatus).catch(() => {});
+    const unlisten = onEvent<ServerStatus>("server-status", setStatus);
+    return () => { unlisten.then((fn) => fn()).catch(() => {}); };
+  }, []);
+
+  const state = status?.state ?? "offline";
+  const stateLabel = {
+    offline: t.settings.server.stateOffline,
+    connecting: t.settings.server.stateConnecting,
+    online: t.settings.server.stateOnline,
+  }[state];
+
+  return (
+    <button
+      type="button"
+      onClick={() => navigate("/settings?section=subscription")}
+      className="flex min-h-11 w-full items-center gap-2.5 rounded-md border border-border-subtle bg-white px-3 py-2 text-left shadow-sm"
+    >
+      <span
+        className={cn(
+          "h-2 w-2 shrink-0 rounded-full",
+          state === "online" && "bg-cyan",
+          state === "connecting" && "animate-pulse bg-amber-400",
+          state === "offline" && "bg-border-strong",
+        )}
+      />
+      <span className="text-xs font-medium text-text">{stateLabel}</span>
+      <span className="min-w-0 flex-1 truncate text-right text-[11px] text-text-muted">
+        {status?.last_error || (status?.display_name ?? status?.username) || t.mobile.subscriptionHint}
+      </span>
+    </button>
+  );
+}
 
 export function DashboardPage() {
   const t = useI18n();
-  const { notifications } = useNotifications(50);
+  const { isMobile } = usePlatform();
+  const { notifications, clear } = useNotifications(200);
   const { dndActive, toggle } = useDnd();
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const [severityFilter, setSeverityFilter] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState("all");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [selected, setSelected] = useState<NotificationEvent | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
   const prevLen = useRef(0);
 
   useEffect(() => {
     if (notifications.length > prevLen.current) {
-      const newest = notifications.slice(
-        0,
-        notifications.length - prevLen.current,
-      );
+      const newest = notifications.slice(0, notifications.length - prevLen.current);
       setNewIds(new Set(newest.map((n) => n.id)));
       const timeout = setTimeout(() => setNewIds(new Set()), 800);
       prevLen.current = notifications.length;
@@ -27,76 +89,208 @@ export function DashboardPage() {
     prevLen.current = notifications.length;
   }, [notifications]);
 
+  const sources = useMemo(() => {
+    const set = new Set<string>();
+    notifications.forEach((n) => set.add(sourceToString(n.source)));
+    return Array.from(set);
+  }, [notifications]);
+
+  const filtered = useMemo(() => {
+    return notifications.filter((n) => {
+      if (severityFilter !== "all" && n.severity !== severityFilter) return false;
+      if (sourceFilter !== "all" && sourceToString(n.source) !== sourceFilter) return false;
+      if (search) {
+        const q = search.toLowerCase();
+        if (!n.title.toLowerCase().includes(q) && !n.body.toLowerCase().includes(q)) {
+          return false;
+        }
+      }
+      if (dateFrom || dateTo) {
+        const ts = new Date(n.timestamp).getTime();
+        if (dateFrom && ts < new Date(dateFrom).getTime()) return false;
+        if (dateTo) {
+          const end = new Date(dateTo);
+          end.setHours(23, 59, 59, 999);
+          if (ts > end.getTime()) return false;
+        }
+      }
+      return true;
+    });
+  }, [notifications, search, severityFilter, sourceFilter, dateFrom, dateTo]);
+
+  const hasExtraFilters = severityFilter !== "all" || sourceFilter !== "all" || !!dateFrom || !!dateTo;
+
+  const handleClear = async () => {
+    await clear();
+    setSelected(null);
+    setConfirmClear(false);
+  };
+
   return (
-    <div className="p-5 space-y-5">
+    <div className={cn("flex h-full flex-col space-y-4", isMobile ? "space-y-3 p-3" : "p-5")}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h1 className="text-lg font-semibold tracking-tight text-text">
             {t.dashboard.title}
           </h1>
-          <p className="text-xs text-text-muted mt-0.5 font-mono">
-            {notifications.length} {t.history.entries}
+          <p className="mt-0.5 font-mono text-xs text-text-muted">
+            {filtered.length} {t.history.of} {notifications.length} {t.history.entries}
           </p>
         </div>
-        <button
-          onClick={toggle}
-          className={cn(
-            "flex items-center gap-2 px-3 py-1.5 rounded-sm text-xs font-medium border transition-all duration-200",
-            dndActive
-              ? "bg-red-dim text-red border-red/15 hover:bg-red/10"
-              : "bg-white text-text-secondary border-border-subtle hover:border-border-default shadow-sm",
+        <div className="flex items-center gap-2">
+          {!isMobile && (
+            <button
+              onClick={toggle}
+              className={cn(
+                "flex items-center gap-2 rounded-sm border px-3 py-1.5 text-xs font-medium transition-all duration-200",
+                dndActive
+                  ? "border-red/15 bg-red-dim text-red hover:bg-red/10"
+                  : "border-border-subtle bg-white text-text-secondary shadow-sm hover:border-border-default",
+              )}
+            >
+              {dndActive ? <BellOff size={12} /> : <Bell size={12} />}
+              {dndActive ? t.dashboard.dndActive : t.dashboard.dndOff}
+            </button>
           )}
-        >
-          {dndActive ? <BellOff size={12} /> : <Bell size={12} />}
-          {dndActive ? t.dashboard.dndActive : t.dashboard.dndOff}
-        </button>
+          {isMobile && confirmClear ? (
+            <>
+              <Button size="sm" variant="danger" onClick={handleClear}>
+                {t.mobile.confirm}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
+                {t.settings.poll.cancel}
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="sm"
+              variant={isMobile ? "ghost" : "danger"}
+              onClick={() => isMobile ? setConfirmClear(true) : void handleClear()}
+              disabled={notifications.length === 0}
+            >
+              <Trash2 size={12} /> {t.history.clearAll}
+            </Button>
+          )}
+        </div>
       </header>
 
-      <div className="bg-white border border-border-subtle rounded-md p-5 shadow-sm">
-        <div className="flex items-center gap-2 mb-3">
-          <Zap size={14} className="text-accent" />
-          <span className="text-[10px] font-mono uppercase tracking-[0.2em] text-text-muted">
-            {t.dashboard.liveFeed}
-          </span>
-          <span className="relative flex h-2 w-2 ml-auto">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent opacity-40" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-accent" />
-          </span>
-        </div>
-        {notifications.length === 0 ? (
-          <div className="text-center py-8">
-            <Bell size={24} className="mx-auto text-text-muted/30 mb-2" />
-            <p className="text-xs text-text-muted">
-              {t.dashboard.waitingForNotifications}
-            </p>
+      {isMobile && <MobileConnectionStatus />}
+
+      <div className="space-y-2">
+        <div className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={12}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-text-muted"
+            />
+            <Input
+              placeholder={t.history.search}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="pl-7 text-xs"
+            />
           </div>
-        ) : (
-          <div className="space-y-2 max-h-[240px] overflow-auto pr-1">
-            {notifications.slice(0, 10).map((n) => (
-              <NotificationItem key={n.id} event={n} isNew={newIds.has(n.id)} />
-            ))}
+          {isMobile && (
+            <button
+              type="button"
+              aria-label={t.mobile.filters}
+              aria-expanded={filtersOpen}
+              onClick={() => setFiltersOpen((open) => !open)}
+              className={cn(
+                "relative flex h-8 w-10 shrink-0 items-center justify-center rounded-sm border bg-white",
+                hasExtraFilters
+                  ? "border-accent/30 text-accent"
+                  : "border-border-subtle text-text-secondary",
+              )}
+            >
+              <SlidersHorizontal size={16} />
+              {hasExtraFilters && (
+                <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent" />
+              )}
+            </button>
+          )}
+        </div>
+
+        {(!isMobile || filtersOpen) && (
+          <div className={cn("space-y-2", isMobile && "rounded-md border border-border-subtle bg-white p-3")}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value)}
+                options={[
+                  { value: "all", label: t.history.allSeverity },
+                  { value: "Info", label: t.notification.info },
+                  { value: "Warning", label: t.notification.warning },
+                  { value: "Critical", label: t.notification.critical },
+                ]}
+                className={isMobile ? "min-w-0 flex-1" : "w-28"}
+              />
+              <Select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                options={[
+                  { value: "all", label: t.history.allSources },
+                  ...sources.map((s) => ({ value: s, label: s })),
+                ]}
+                className={isMobile ? "min-w-0 flex-1" : "w-32"}
+              />
+            </div>
+            <div className={cn("flex flex-wrap items-center gap-2", isMobile && "grid grid-cols-[1fr_auto_1fr_auto]")}>
+              <Input
+                type="date"
+                aria-label={t.history.dateFrom}
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className={isMobile ? "min-w-0 text-xs" : "w-36 text-xs"}
+              />
+              <span className="text-[11px] text-text-muted">{t.history.dateTo}</span>
+              <Input
+                type="date"
+                aria-label={t.history.dateTo}
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className={isMobile ? "min-w-0 text-xs" : "w-36 text-xs"}
+              />
+              {(dateFrom || dateTo) && (
+                <button
+                  type="button"
+                  aria-label={t.mobile.clearDates}
+                  onClick={() => { setDateFrom(""); setDateTo(""); }}
+                  className="flex h-8 w-8 items-center justify-center text-text-muted"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>
 
-      <div>
-        <h2 className="text-sm font-semibold mb-3 text-text">
-          {t.dashboard.recentNotifications}
-        </h2>
-        {notifications.length === 0 ? (
-          <div className="bg-white border border-border-subtle rounded-md p-8 text-center shadow-sm">
+      <div className="flex-1 space-y-1.5 overflow-auto pr-1">
+        {filtered.length === 0 ? (
+          <div className="py-12 text-center">
+            {notifications.length === 0 && (
+              <Bell size={24} className="mx-auto mb-2 text-text-muted/30" />
+            )}
             <p className="text-xs text-text-muted">
-              {t.dashboard.noNotifications}
+              {notifications.length === 0
+                ? isMobile ? t.dashboard.noNotificationsMobile : t.dashboard.noNotifications
+                : t.history.noMatching}
             </p>
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {notifications.map((n) => (
-              <NotificationItem key={n.id} event={n} isNew={newIds.has(n.id)} />
-            ))}
-          </div>
+          filtered.map((n) => (
+            <NotificationItem
+              key={n.id}
+              event={n}
+              isNew={newIds.has(n.id)}
+              onOpen={isMobile ? setSelected : undefined}
+            />
+          ))
         )}
       </div>
+
+      {selected && <NotificationDetailSheet event={selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }

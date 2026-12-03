@@ -5,11 +5,20 @@ import { invoke } from "@tauri-apps/api/core";
 
 type Severity = "Info" | "Warning" | "Critical";
 
+interface ToastAction {
+  type: "cli_hook";
+  cli_ids: string[];
+  install_label: string;
+  later_label: string;
+  never_label: string;
+}
+
 interface ToastItemView {
   id: number;
   title: string;
   body: string;
   severity: Severity;
+  action: ToastAction | null;
 }
 
 interface ToastSnapshot {
@@ -20,6 +29,7 @@ interface ToastSnapshot {
 // Geometry must match src-tauri/src/notifier/toast.rs — the backend sizes the
 // window to exactly fit N cards of these dimensions.
 const CARD_H = 92;
+const ACTION_CARD_H = 132;
 const GAP = 8;
 // Transparent padding around the cards; the backend enlarges the window by
 // the same amount. Only needs to protect the rounded corners from being
@@ -71,28 +81,71 @@ function SeverityGlyph({ severity }: { severity: Severity }) {
   );
 }
 
+interface HookInstallResult {
+  cli_id: string;
+  success: boolean;
+  message: string;
+}
+
 function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const action = toast.action;
+
+  const performAction = async (event: React.MouseEvent, kind: "install" | "later" | "never") => {
+    event.stopPropagation();
+    if (!action || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const results = await invoke<HookInstallResult[]>("cli_hook_reminder_action", {
+        action: kind,
+        cliIds: action.cli_ids,
+      });
+      if (kind === "install" && results.some((result) => !result.success)) {
+        setError(results.filter((result) => !result.success).map((result) => result.message).join("; "));
+        return;
+      }
+      await invoke("toast_dismiss", { id: toast.id });
+    } catch (reason) {
+      setError(String(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const buttonStyle: React.CSSProperties = {
+    border: "1px solid rgba(9, 30, 66, 0.16)",
+    borderRadius: 4,
+    minHeight: 28,
+    padding: "4px 10px",
+    fontSize: 12,
+    lineHeight: "16px",
+    cursor: busy ? "wait" : "pointer",
+    opacity: busy ? 0.55 : 1,
+  };
+
   return (
     <div
-      onClick={() => invoke("toast_activate", { id: toast.id }).catch(() => {})}
-      // Hover pause: restart the backend auto-dismiss timer.
+      onClick={() => {
+        if (!busy) invoke("toast_activate", { id: toast.id }).catch(() => {});
+      }}
       onMouseEnter={() => invoke("toast_keepalive", { id: toast.id }).catch(() => {})}
       style={{
         position: "relative",
         width: "100%",
-        height: CARD_H,
+        height: action ? ACTION_CARD_H : CARD_H,
         backgroundColor: cardBg(opacity),
         border: "1px solid rgba(9, 30, 66, 0.14)",
         borderRadius: 8,
         display: "flex",
         alignItems: "flex-start",
         gap: 10,
-        padding: "14px 10px 14px 14px",
-        cursor: "pointer",
+        padding: action ? "10px 10px 10px 14px" : "14px 10px 14px 14px",
+        cursor: busy ? "wait" : "pointer",
         animation: "toast-in 180ms cubic-bezier(0.2, 0, 0, 1)",
       }}
     >
-      {/* Severity glyph, no chip — plain Atlassian flag style */}
       <SeverityGlyph severity={toast.severity} />
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 5 }}>
         <div style={{ display: "flex", alignItems: "flex-start", gap: 8 }}>
@@ -112,10 +165,11 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
             {toast.title}
           </span>
           <button
-            onClick={(e) => {
-              e.stopPropagation();
+            onClick={(event) => {
+              event.stopPropagation();
               invoke("toast_dismiss", { id: toast.id }).catch(() => {});
             }}
+            disabled={busy}
             style={{
               flexShrink: 0,
               width: 22,
@@ -127,16 +181,8 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
               fontSize: 15,
               fontWeight: 600,
               lineHeight: 1,
-              cursor: "pointer",
+              cursor: busy ? "wait" : "pointer",
               padding: 0,
-            }}
-            onMouseEnter={(e) => {
-              e.currentTarget.style.backgroundColor = "rgba(9, 30, 66, 0.1)";
-              e.currentTarget.style.color = "#172B4D";
-            }}
-            onMouseLeave={(e) => {
-              e.currentTarget.style.backgroundColor = "transparent";
-              e.currentTarget.style.color = "#42526E";
             }}
             aria-label="Dismiss"
           >
@@ -147,16 +193,41 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
           style={{
             fontSize: 12,
             lineHeight: "16px",
-            color: "#42526E",
+            color: error ? "#DE350B" : "#42526E",
             display: "-webkit-box",
             WebkitBoxOrient: "vertical",
-            WebkitLineClamp: 2,
+            WebkitLineClamp: action ? 1 : 2,
             overflow: "hidden",
             wordBreak: "break-word",
           }}
         >
-          {toast.body}
+          {error || toast.body}
         </div>
+        {action && (
+          <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 5 }}>
+            <button
+              disabled={busy}
+              onClick={(event) => performAction(event, "install")}
+              style={{ ...buttonStyle, background: "#0052CC", color: "#fff", borderColor: "#0052CC" }}
+            >
+              {busy ? `${action.install_label}…` : action.install_label}
+            </button>
+            <button
+              disabled={busy}
+              onClick={(event) => performAction(event, "later")}
+              style={{ ...buttonStyle, background: "rgba(255,255,255,0.5)", color: "#172B4D" }}
+            >
+              {action.later_label}
+            </button>
+            <button
+              disabled={busy}
+              onClick={(event) => performAction(event, "never")}
+              style={{ ...buttonStyle, background: "transparent", color: "#42526E" }}
+            >
+              {action.never_label}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

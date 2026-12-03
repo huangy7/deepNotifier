@@ -14,16 +14,14 @@ export function useTimer() {
   const [timer, setTimer] = useState<TimerState>(defaultTimer);
 
   useEffect(() => {
-    api.getTimerState().then(setTimer);
+    api.getTimerState().then(setTimer).catch(() => {});
     const unlisten1 = onEvent<number>("timer-tick", (remaining_secs) => {
       setTimer((prev) => ({ ...prev, remaining_secs }));
     });
     const unlisten2 = onEvent<void>("timer-completed", () => {
       setTimer((prev) => ({ ...prev, status: "completed" as const }));
     });
-    const unlisten3 = onEvent<TimerState>("timer-state", (state) => {
-      setTimer(state);
-    });
+    const unlisten3 = onEvent<TimerState>("timer-state", setTimer);
     return () => {
       unlisten1.then((fn) => fn());
       unlisten2.then((fn) => fn());
@@ -37,32 +35,28 @@ export function useTimer() {
       short_break_mins?: number;
       long_break_mins?: number;
       rounds?: number;
+      todo_id?: string;
     }) => {
-      await api.startPomodoro(opts);
-      setTimer((prev) => ({
-        ...prev,
-        mode: "pomodoro",
-        status: "running",
-        pomodoro_round: 1,
-        pomodoro_phase: "work",
-      }));
+      const next = await api.startPomodoro(opts);
+      setTimer(next);
+      return next;
     },
     [],
   );
 
   const pause = useCallback(async () => {
-    await api.pauseTimer();
-    setTimer((prev) => ({ ...prev, status: "paused" }));
+    const next = await api.pauseTimer();
+    setTimer(next);
   }, []);
 
   const stop = useCallback(async () => {
-    await api.stopTimer();
-    setTimer((prev) => ({ ...prev, status: "idle", remaining_secs: 0 }));
+    const next = await api.stopTimer();
+    setTimer(next);
   }, []);
 
   const resume = useCallback(async () => {
-    await api.resumeTimer();
-    setTimer((prev) => ({ ...prev, status: "running" }));
+    const next = await api.resumeTimer();
+    setTimer(next);
   }, []);
 
   return { timer, startPomodoro, pause, resume, stop };

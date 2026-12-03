@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 
 use crate::config::schema::CliToolConfig;
 use crate::hook::cli_configs::{CliMeta, ConfigFormat};
-use crate::hook::command_gen::{generate_webhook_command, GeneratedCommand};
+use crate::hook::command_gen::{
+    generate_antigravity_command, generate_webhook_command, GeneratedCommand,
+};
 use crate::hook::dsh_plugin::{dsh_home, DSH_BRIDGE_PLUGIN};
 
 const INJECT_MARKER: &str = "deepNotifier";
@@ -47,6 +49,19 @@ fn is_windows() -> bool {
     std::env::consts::OS == "windows"
 }
 
+fn generate_command(
+    meta: &CliMeta,
+    port: u16,
+    event_type: &str,
+    approval_timeout_secs: u32,
+) -> GeneratedCommand {
+    if meta.id == "antigravity" {
+        generate_antigravity_command(port, event_type, approval_timeout_secs)
+    } else {
+        generate_webhook_command(port, meta.id, meta.name, event_type, approval_timeout_secs)
+    }
+}
+
 /// Pick the right command for current platform
 fn pick_command(cmd: &GeneratedCommand) -> &str {
     if is_windows() {
@@ -75,6 +90,9 @@ pub fn install_hooks(
         // dsh's config root follows $DSH_HOME rather than plain ~
         chosen_template = Some(meta.config_paths[0]);
         chosen_path = Some(dsh_home(&home_dir).join("cordis.patch.yml"));
+    } else if meta.id == "workbuddy" {
+        chosen_template = Some(meta.config_paths[0]);
+        chosen_path = Some(crate::hook::workbuddy::settings_path(&home_dir));
     } else {
         for template in meta.config_paths {
             let resolved = resolve_config_path(template, project_dir, &home_dir);
@@ -128,29 +146,48 @@ pub fn install_hooks(
     // Generate commands for each event type
     let mut stop_cmd: Option<String> = None;
     let mut notif_cmd: Option<String> = None;
+    let mut context_cmd: Option<String> = None;
+    let mut title_cmd: Option<String> = None;
     let mut pretool_cmd: Option<String> = None;
     let mut posttool_cmd: Option<String> = None;
 
+    if let Some(prompt_event) = meta.prompt_event {
+        let kind = if meta.prompt_from_env {
+            "prompt_from_env"
+        } else {
+            "session_context"
+        };
+        let cmd = generate_command(meta, port, kind, approval_timeout_secs);
+        context_cmd = Some(pick_command(&cmd).to_string());
+        events_injected.push(prompt_event.to_string());
+    }
+
+    if let Some(title_event) = meta.title_event {
+        let cmd = generate_command(meta, port, "session_context", approval_timeout_secs);
+        title_cmd = Some(pick_command(&cmd).to_string());
+        events_injected.push(title_event.to_string());
+    }
+
     if let Some(stop_event) = meta.stop_event {
-        let cmd = generate_webhook_command(port, meta.id, meta.name, "stop", approval_timeout_secs);
+        let cmd = generate_command(meta, port, "stop", approval_timeout_secs);
         stop_cmd = Some(pick_command(&cmd).to_string());
         events_injected.push(stop_event.to_string());
     }
 
     if let Some(notif_event) = meta.notification_event {
-        let cmd = generate_webhook_command(port, meta.id, meta.name, "notification", approval_timeout_secs);
+        let cmd = generate_command(meta, port, "notification", approval_timeout_secs);
         notif_cmd = Some(pick_command(&cmd).to_string());
         events_injected.push(notif_event.to_string());
     }
 
     if meta.approval_timeout_supported && approval_timeout_enabled {
         if let Some(pretool_event) = meta.pretool_event {
-            let cmd = generate_webhook_command(port, meta.id, meta.name, "pretooluse", approval_timeout_secs);
+            let cmd = generate_command(meta, port, "pretooluse", approval_timeout_secs);
             pretool_cmd = Some(pick_command(&cmd).to_string());
             events_injected.push(pretool_event.to_string());
         }
         if let Some(posttool_event) = meta.posttool_event {
-            let cmd = generate_webhook_command(port, meta.id, meta.name, "posttooluse", approval_timeout_secs);
+            let cmd = generate_command(meta, port, "posttooluse", approval_timeout_secs);
             posttool_cmd = Some(pick_command(&cmd).to_string());
             events_injected.push(posttool_event.to_string());
         }
@@ -159,19 +196,36 @@ pub fn install_hooks(
     // Perform the injection based on config format and CLI type
     let result = match meta.config_format {
         ConfigFormat::Json => inject_json(
-            meta.id, &config_path, stop_cmd.as_deref(), notif_cmd.as_deref(),
-            pretool_cmd.as_deref(), posttool_cmd.as_deref(),
+            meta.id,
+            &config_path,
+            port,
+            stop_cmd.as_deref(),
+            notif_cmd.as_deref(),
+            context_cmd.as_deref(),
+            title_cmd.as_deref(),
+            pretool_cmd.as_deref(),
+            posttool_cmd.as_deref(),
             meta,
         ),
         ConfigFormat::Toml => inject_toml(
-            meta.id, &config_path, stop_cmd.as_deref(), notif_cmd.as_deref(),
-            pretool_cmd.as_deref(), posttool_cmd.as_deref(),
+            meta.id,
+            &config_path,
+            stop_cmd.as_deref(),
+            notif_cmd.as_deref(),
+            context_cmd.as_deref(),
+            title_cmd.as_deref(),
+            pretool_cmd.as_deref(),
+            posttool_cmd.as_deref(),
             meta,
         ),
         ConfigFormat::Yaml => inject_yaml_dsh(
-            &config_path, stop_cmd.as_deref(),
-            pretool_cmd.as_deref(), posttool_cmd.as_deref(),
-            meta, &home_dir,
+            &config_path,
+            stop_cmd.as_deref(),
+            context_cmd.as_deref(),
+            pretool_cmd.as_deref(),
+            posttool_cmd.as_deref(),
+            meta,
+            &home_dir,
         ),
     };
 
@@ -179,7 +233,11 @@ pub fn install_hooks(
         Ok(()) => HookInstallResult {
             cli_id: meta.id.to_string(),
             success: true,
-            message: format!("Injected {} events into {}", events_injected.len(), template),
+            message: format!(
+                "Injected {} events into {}",
+                events_injected.len(),
+                template
+            ),
             config_path: config_path.to_string_lossy().to_string(),
             events_injected,
         },
@@ -195,6 +253,10 @@ pub fn install_hooks(
 
 pub fn uninstall_hooks(meta: &CliMeta, project_dir: &Path) -> HookInstallResult {
     let home_dir = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+
+    if meta.id == "workbuddy" {
+        return uninstall_workbuddy_hooks(meta, &home_dir);
+    }
 
     // Find the config file
     let mut config_path: Option<PathBuf> = None;
@@ -239,7 +301,7 @@ pub fn uninstall_hooks(meta: &CliMeta, project_dir: &Path) -> HookInstallResult 
             .unwrap_or_else(|| "bak".into()),
     );
 
-    if bak_path.exists() {
+    if bak_path.exists() && meta.id != "antigravity" {
         if fs::copy(&bak_path, &config_path).is_ok() {
             let _ = fs::remove_file(&bak_path);
             return HookInstallResult {
@@ -277,46 +339,234 @@ pub fn uninstall_hooks(meta: &CliMeta, project_dir: &Path) -> HookInstallResult 
     }
 }
 
+fn uninstall_workbuddy_hooks(meta: &CliMeta, home_dir: &Path) -> HookInstallResult {
+    let paths: Vec<PathBuf> = crate::hook::workbuddy::settings_candidates(home_dir)
+        .into_iter()
+        .filter(|path| path.exists())
+        .collect();
+    let Some(primary_path) = paths.first() else {
+        return HookInstallResult {
+            cli_id: "workbuddy".into(),
+            success: false,
+            message: "Config file not found".into(),
+            config_path: String::new(),
+            events_injected: vec![],
+        };
+    };
+
+    let mut removed = 0;
+    let mut errors = Vec::new();
+    for path in &paths {
+        match remove_json_hooks(meta.id, path, meta) {
+            Ok(count) => removed += count,
+            Err(error) => errors.push(format!("{}: {}", path.display(), error)),
+        }
+    }
+
+    HookInstallResult {
+        cli_id: "workbuddy".into(),
+        success: errors.is_empty(),
+        message: if errors.is_empty() {
+            format!("Removed {} hook entries", removed)
+        } else {
+            errors.join("; ")
+        },
+        config_path: primary_path.to_string_lossy().to_string(),
+        events_injected: vec![],
+    }
+}
+
 // ---- JSON injection ----
+
+fn is_owned_command(command: &str) -> bool {
+    let command = command.to_ascii_lowercase();
+    command.contains("/hook/cli")
+        || command.contains("x-deepnotifier-")
+        || command.contains("#deepnotifier")
+        || command.contains(".deepnotifier/approval")
+        || command.contains(".deepnotifier\\approval")
+}
+
+fn is_owned_json_entry(value: &serde_json::Value) -> bool {
+    if value.get(INJECT_MARKER).is_some() {
+        return true;
+    }
+    if value.as_str().is_some_and(is_owned_command) {
+        return true;
+    }
+    if value
+        .get("command")
+        .and_then(|v| v.as_str())
+        .is_some_and(is_owned_command)
+    {
+        return true;
+    }
+    value
+        .get("hooks")
+        .and_then(|v| v.as_array())
+        .is_some_and(|hooks| hooks.iter().any(is_owned_json_entry))
+}
+
+fn remove_owned_json_hooks(root: &mut serde_json::Value) -> usize {
+    let Some(hooks) = root.get_mut("hooks").and_then(|v| v.as_object_mut()) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for value in hooks.values_mut() {
+        if let Some(entries) = value.as_array_mut() {
+            let before = entries.len();
+            entries.retain(|entry| !is_owned_json_entry(entry));
+            removed += before - entries.len();
+        }
+    }
+    removed
+}
 
 fn inject_json(
     cli_id: &str,
     config_path: &Path,
+    port: u16,
     stop_cmd: Option<&str>,
     notif_cmd: Option<&str>,
+    context_cmd: Option<&str>,
+    title_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
     posttool_cmd: Option<&str>,
     meta: &CliMeta,
 ) -> Result<(), String> {
     let content = if config_path.exists() {
-        fs::read_to_string(config_path)
-            .map_err(|e| format!("Failed to read config: {}", e))?
+        fs::read_to_string(config_path).map_err(|e| format!("Failed to read config: {}", e))?
     } else {
         String::from("{}")
     };
 
     let mut root: serde_json::Value = serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse JSON config: {}", e))?;
+    if meta.id == "workbuddy"
+        && root
+            .get("disableAllHooks")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
+        return Err(
+            "WorkBuddy hooks are disabled by disableAllHooks. Enable Hooks in WorkBuddy settings and try again."
+                .into(),
+        );
+    }
+    remove_owned_json_hooks(&mut root);
 
-    // Handle OpenCode / CodeBuddy plugin format (create separate plugin.json)
+    // OpenCode uses a native plugin instead of command-hook configuration.
     if !meta.plugin_create_dirs.is_empty() {
-        return inject_json_plugin(cli_id, config_path, stop_cmd, notif_cmd, pretool_cmd, posttool_cmd, meta);
+        return inject_json_plugin(
+            config_path,
+            port,
+            stop_cmd,
+            notif_cmd,
+            pretool_cmd,
+            posttool_cmd,
+            meta,
+        );
     }
 
     // For Qoder: hooks are in "hooks" key, use Claude Code format
     // For Gemini CLI: hooks are in "hooks" key but use "command" format
     // For Kiro: hooks are at top level, use Claude Code format
     match cli_id {
-        "gemini" => inject_json_gemini(&mut root, stop_cmd, notif_cmd, pretool_cmd, posttool_cmd, meta)?,
-        _ => inject_json_standard(&mut root, stop_cmd, notif_cmd, pretool_cmd, posttool_cmd, meta)?,
+        "antigravity" => inject_json_antigravity(
+            &mut root,
+            stop_cmd,
+            context_cmd,
+            pretool_cmd,
+            posttool_cmd,
+            meta,
+        )?,
+        "gemini" => inject_json_gemini(
+            &mut root,
+            stop_cmd,
+            notif_cmd,
+            context_cmd,
+            pretool_cmd,
+            posttool_cmd,
+            meta,
+        )?,
+        _ => inject_json_standard(
+            &mut root,
+            stop_cmd,
+            notif_cmd,
+            context_cmd,
+            title_cmd,
+            pretool_cmd,
+            posttool_cmd,
+            meta,
+        )?,
     }
 
     let new_content = serde_json::to_string_pretty(&root)
         .map_err(|e| format!("Failed to serialize JSON: {}", e))?;
-    fs::write(config_path, new_content)
-        .map_err(|e| format!("Failed to write config: {}", e))?;
+    fs::write(config_path, new_content).map_err(|e| format!("Failed to write config: {}", e))?;
 
     Ok(())
+}
+
+fn inject_json_antigravity(
+    root: &mut serde_json::Value,
+    stop_cmd: Option<&str>,
+    context_cmd: Option<&str>,
+    pretool_cmd: Option<&str>,
+    posttool_cmd: Option<&str>,
+    meta: &CliMeta,
+) -> Result<(), String> {
+    let mut definition = serde_json::Map::new();
+    definition.insert("enabled".into(), serde_json::Value::Bool(true));
+    for (event, command, tool_event) in [
+        (meta.prompt_event, context_cmd, false),
+        (meta.stop_event, stop_cmd, false),
+        (meta.pretool_event, pretool_cmd, true),
+        (meta.posttool_event, posttool_cmd, true),
+    ] {
+        let (Some(event), Some(command)) = (event, command) else {
+            continue;
+        };
+        let command = serde_json::json!({
+            "type": "command",
+            "command": command,
+        });
+        let handler = if tool_event {
+            serde_json::json!({ "matcher": "", "hooks": [command] })
+        } else {
+            command
+        };
+        definition.insert(event.into(), serde_json::Value::Array(vec![handler]));
+    }
+    root.as_object_mut()
+        .ok_or("Config root is not an object")?
+        .insert("deepnotifier".into(), serde_json::Value::Object(definition));
+    Ok(())
+}
+
+fn remove_antigravity_hooks(root: &mut serde_json::Value) -> usize {
+    let Some(root) = root.as_object_mut() else {
+        return 0;
+    };
+    let Some(definition) = root.remove("deepnotifier") else {
+        return 0;
+    };
+    definition
+        .as_object()
+        .map(|definition| {
+            [
+                "SessionStart",
+                "PreInvocation",
+                "PostInvocation",
+                "PreToolUse",
+                "PostToolUse",
+                "Stop",
+            ]
+            .iter()
+            .filter(|event| definition.contains_key(**event))
+            .count()
+        })
+        .unwrap_or(1)
 }
 
 /// Standard format (Claude Code, Qoder, Kiro):
@@ -325,6 +575,8 @@ fn inject_json_standard(
     root: &mut serde_json::Value,
     stop_cmd: Option<&str>,
     notif_cmd: Option<&str>,
+    context_cmd: Option<&str>,
+    title_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
     posttool_cmd: Option<&str>,
     meta: &CliMeta,
@@ -335,10 +587,10 @@ fn inject_json_standard(
         .entry("hooks")
         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
 
-    let hooks_obj = hooks
-        .as_object_mut()
-        .ok_or("hooks is not an object")?;
+    let hooks_obj = hooks.as_object_mut().ok_or("hooks is not an object")?;
 
+    inject_standard_event(hooks_obj, meta.prompt_event, context_cmd);
+    inject_standard_event(hooks_obj, meta.title_event, title_cmd);
     inject_standard_event(hooks_obj, meta.stop_event, stop_cmd);
     inject_standard_event(hooks_obj, meta.notification_event, notif_cmd);
     inject_standard_event(hooks_obj, meta.pretool_event, pretool_cmd);
@@ -378,7 +630,7 @@ fn inject_standard_event(
 
     if let Some(arr) = arr.as_array_mut() {
         // Remove existing deepNotifier entries for this event
-        arr.retain(|v| !v.get(INJECT_MARKER).is_some());
+        arr.retain(|v| !is_owned_json_entry(v));
         arr.push(entry);
     }
 }
@@ -388,6 +640,7 @@ fn inject_json_gemini(
     root: &mut serde_json::Value,
     stop_cmd: Option<&str>,
     notif_cmd: Option<&str>,
+    context_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
     posttool_cmd: Option<&str>,
     meta: &CliMeta,
@@ -398,10 +651,9 @@ fn inject_json_gemini(
         .entry("hooks")
         .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
 
-    let hooks_obj = hooks
-        .as_object_mut()
-        .ok_or("hooks is not an object")?;
+    let hooks_obj = hooks.as_object_mut().ok_or("hooks is not an object")?;
 
+    inject_gemini_event(hooks_obj, meta.prompt_event, context_cmd);
     inject_gemini_event(hooks_obj, meta.stop_event, stop_cmd);
     inject_gemini_event(hooks_obj, meta.notification_event, notif_cmd);
     inject_gemini_event(hooks_obj, meta.pretool_event, pretool_cmd);
@@ -415,34 +667,14 @@ fn inject_gemini_event(
     event_name: Option<&str>,
     command: Option<&str>,
 ) {
-    let event_name = match event_name {
-        Some(e) => e,
-        None => return,
-    };
-    let command = match command {
-        Some(c) => c,
-        None => return,
-    };
-
-    let entry = serde_json::json!({
-        "command": command,
-        INJECT_MARKER: true
-    });
-
-    let arr = hooks_obj
-        .entry(event_name)
-        .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-
-    if let Some(arr) = arr.as_array_mut() {
-        arr.retain(|v| !v.get(INJECT_MARKER).is_some());
-        arr.push(entry);
-    }
+    // Gemini uses the same matcher group + hooks array shape as Claude.
+    inject_standard_event(hooks_obj, event_name, command);
 }
 
-/// Plugin format (OpenCode, CodeBuddy): create a separate plugin.json
+/// Write OpenCode's native dual-version plugin and its legacy manifest.
 fn inject_json_plugin(
-    cli_id: &str,
     _config_path: &Path,
+    port: u16,
     stop_cmd: Option<&str>,
     notif_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
@@ -451,106 +683,44 @@ fn inject_json_plugin(
 ) -> Result<(), String> {
     use std::fs;
 
-    // Build plugin manifest
     let mut hooks_obj = serde_json::Map::new();
+    inject_standard_event(&mut hooks_obj, meta.stop_event, stop_cmd);
+    inject_standard_event(&mut hooks_obj, meta.notification_event, notif_cmd);
+    inject_standard_event(&mut hooks_obj, meta.pretool_event, pretool_cmd);
+    inject_standard_event(&mut hooks_obj, meta.posttool_event, posttool_cmd);
 
-    // OpenCode uses { event: { ... } }, CodeBuddy uses [ { event: "...", command: "..." } ]
-    match cli_id {
-        "opencode" => {
-            inject_standard_event(&mut hooks_obj, meta.stop_event, stop_cmd);
-            inject_standard_event(&mut hooks_obj, meta.notification_event, notif_cmd);
-            inject_standard_event(&mut hooks_obj, meta.pretool_event, pretool_cmd);
-            inject_standard_event(&mut hooks_obj, meta.posttool_event, posttool_cmd);
+    let plugin = serde_json::json!({
+        "name": INJECT_MARKER,
+        "description": format!("deepNotifier hook integration for {}", meta.name),
+        "version": "1.0.0",
+        "hooks": hooks_obj
+    });
 
-            let plugin = serde_json::json!({
-                "name": INJECT_MARKER,
-                "description": format!("deepNotifier hook integration for {}", meta.name),
-                "version": "1.0.0",
-                "hooks": hooks_obj
-            });
-
-            // Write to .opencode/plugins/deepnotifier/plugin.json
-            // We need project_dir — use the plugin dir from meta
-            // The plugin dir was already created in install_hooks
-            // We need to resolve it here...
-            // For now, write relative to the config path's parent
-            let home = dirs::home_dir().unwrap_or_default();
-            let project_dir = _config_path.parent().unwrap_or(Path::new("."));
-            for dir in meta.plugin_create_dirs {
-                let resolved = if let Some(rest) = dir.strip_prefix("~/") {
-                    home.join(rest)
+    let home = dirs::home_dir().unwrap_or_default();
+    let project_dir = _config_path.parent().unwrap_or(Path::new("."));
+    for dir in meta.plugin_create_dirs {
+        let resolved = if let Some(rest) = dir.strip_prefix("~/") {
+            home.join(rest)
+        } else {
+            project_dir.join(dir)
+        };
+        fs::create_dir_all(&resolved).ok();
+        let plugin_file = resolved.join("plugin.json");
+        let content = serde_json::to_string_pretty(&plugin)
+            .map_err(|e| format!("Failed to serialize plugin JSON: {}", e))?;
+        fs::write(&plugin_file, content).map_err(|e| format!("Failed to write plugin: {}", e))?;
+        let source = include_str!("../../resources/deepnotifier-opencode-plugin.js")
+            .replace("__DEEPNOTIFIER_PORT__", &port.to_string())
+            .replace(
+                "__DEEPNOTIFIER_APPROVAL_ENABLED__",
+                if pretool_cmd.is_some() {
+                    "true"
                 } else {
-                    project_dir.join(dir)
-                };
-                let plugin_file = resolved.join("plugin.json");
-                if let Some(parent) = plugin_file.parent() {
-                    fs::create_dir_all(parent).ok();
-                }
-                let content = serde_json::to_string_pretty(&plugin)
-                    .map_err(|e| format!("Failed to serialize plugin JSON: {}", e))?;
-                fs::write(&plugin_file, content)
-                    .map_err(|e| format!("Failed to write plugin: {}", e))?;
-            }
-        }
-        "codebuddy" => {
-            // CodeBuddy uses array format: [ { event: "Stop", command: "...", deepNotifier: true } ]
-            let mut entries: Vec<serde_json::Value> = Vec::new();
-
-            if let Some(cmd) = stop_cmd {
-                entries.push(serde_json::json!({
-                    "event": meta.stop_event.unwrap(),
-                    "command": cmd,
-                    INJECT_MARKER: true
-                }));
-            }
-            if let Some(cmd) = notif_cmd {
-                entries.push(serde_json::json!({
-                    "event": meta.notification_event.unwrap(),
-                    "command": cmd,
-                    INJECT_MARKER: true
-                }));
-            }
-            if let Some(cmd) = pretool_cmd {
-                entries.push(serde_json::json!({
-                    "event": meta.pretool_event.unwrap(),
-                    "command": cmd,
-                    INJECT_MARKER: true
-                }));
-            }
-            if let Some(cmd) = posttool_cmd {
-                entries.push(serde_json::json!({
-                    "event": meta.posttool_event.unwrap(),
-                    "command": cmd,
-                    INJECT_MARKER: true
-                }));
-            }
-
-            let plugin = serde_json::json!({
-                "name": INJECT_MARKER,
-                "description": format!("deepNotifier hook integration for {}", meta.name),
-                "version": "1.0.0",
-                "hooks": entries
-            });
-
-            let home = dirs::home_dir().unwrap_or_default();
-            let project_dir = _config_path.parent().unwrap_or(Path::new("."));
-            for dir in meta.plugin_create_dirs {
-                let resolved = if let Some(rest) = dir.strip_prefix("~/") {
-                    home.join(rest)
-                } else {
-                    project_dir.join(dir)
-                };
-                let plugin_file = resolved.join("plugin.json");
-                if let Some(parent) = plugin_file.parent() {
-                    fs::create_dir_all(parent).ok();
-                }
-                let content = serde_json::to_string_pretty(&plugin)
-                    .map_err(|e| format!("Failed to serialize plugin JSON: {}", e))?;
-                fs::write(&plugin_file, content)
-                    .map_err(|e| format!("Failed to write plugin: {}", e))?;
-            }
-        }
-        _ => {}
+                    "false"
+                },
+            );
+        fs::write(resolved.join("index.js"), source)
+            .map_err(|e| format!("Failed to write OpenCode plugin: {}", e))?;
     }
 
     Ok(())
@@ -558,25 +728,59 @@ fn inject_json_plugin(
 
 // ---- TOML injection (Codex / Kimi) ----
 
-/// Marker used to recognise deepNotifier-owned entries in Kimi's `[[hooks]]`
-/// array tables. Unlike the JSON formats we cannot add an extra field (Kimi's
-/// parser may reject unknown keys), and unlike Codex we cannot prefix the
-/// command with a `#` comment (cmd.exe has no `#` comments), so ownership is
-/// identified by our webhook path, which only deepNotifier commands contain.
-const KIMI_OWNERSHIP_MARKER: &str = "/hook/cli";
+fn is_owned_toml_entry(value: &toml::Value) -> bool {
+    if value.as_str().is_some_and(is_owned_command) {
+        return true;
+    }
+    if value
+        .get("command")
+        .and_then(|v| v.as_str())
+        .is_some_and(is_owned_command)
+    {
+        return true;
+    }
+    value
+        .get("hooks")
+        .and_then(|v| v.as_array())
+        .is_some_and(|hooks| hooks.iter().any(is_owned_toml_entry))
+}
+
+fn remove_owned_toml_hooks(root: &mut toml::Value) -> usize {
+    let Some(hooks) = root.get_mut("hooks") else {
+        return 0;
+    };
+    let mut removed = 0;
+    if let Some(table) = hooks.as_table_mut() {
+        for (_, value) in table.iter_mut() {
+            if let Some(entries) = value.as_array_mut() {
+                let before = entries.len();
+                entries.retain(|entry| !is_owned_toml_entry(entry));
+                removed += before - entries.len();
+            }
+        }
+        table.retain(|_, value| !value.as_array().is_some_and(|entries| entries.is_empty()));
+    }
+    if let Some(entries) = hooks.as_array_mut() {
+        let before = entries.len();
+        entries.retain(|entry| !is_owned_toml_entry(entry));
+        removed += before - entries.len();
+    }
+    removed
+}
 
 fn inject_toml(
     cli_id: &str,
     config_path: &Path,
     stop_cmd: Option<&str>,
     notif_cmd: Option<&str>,
+    context_cmd: Option<&str>,
+    title_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
     posttool_cmd: Option<&str>,
     meta: &CliMeta,
 ) -> Result<(), String> {
     let content = if config_path.exists() {
-        fs::read_to_string(config_path)
-            .map_err(|e| format!("Failed to read config: {}", e))?
+        fs::read_to_string(config_path).map_err(|e| format!("Failed to read config: {}", e))?
     } else {
         String::new()
     };
@@ -584,9 +788,9 @@ fn inject_toml(
     let mut root: toml::Value = if content.trim().is_empty() {
         toml::Value::Table(toml::Table::new())
     } else {
-        toml::from_str(&content)
-            .map_err(|e| format!("Failed to parse TOML config: {}", e))?
+        toml::from_str(&content).map_err(|e| format!("Failed to parse TOML config: {}", e))?
     };
+    remove_owned_toml_hooks(&mut root);
 
     match cli_id {
         // Kimi: `[[hooks]]` array of tables with event/command fields
@@ -596,10 +800,10 @@ fn inject_toml(
                 .ok_or("TOML root is not a table")?
                 .entry("hooks")
                 .or_insert_with(|| toml::Value::Array(Vec::new()));
-            let hooks = hooks_value
-                .as_array_mut()
-                .ok_or("hooks is not an array")?;
-            let events: [(&str, Option<&str>); 4] = [
+            let hooks = hooks_value.as_array_mut().ok_or("hooks is not an array")?;
+            let events: [(&str, Option<&str>); 6] = [
+                ("prompt", context_cmd),
+                ("title", title_cmd),
                 ("stop", stop_cmd),
                 ("notification", notif_cmd),
                 ("pretooluse", pretool_cmd),
@@ -608,6 +812,8 @@ fn inject_toml(
             for (kind, cmd) in events {
                 if let Some(cmd) = cmd {
                     let event = match kind {
+                        "prompt" => meta.prompt_event.unwrap_or("UserPromptSubmit"),
+                        "title" => meta.title_event.unwrap_or("SessionStart"),
                         "stop" => meta.stop_event.unwrap_or("Stop"),
                         "notification" => meta.notification_event.unwrap_or("Notification"),
                         "pretooluse" => meta.pretool_event.unwrap_or("PreToolUse"),
@@ -617,56 +823,47 @@ fn inject_toml(
                 }
             }
         }
-        // Codex TOML format: [hooks] stop = ["cmd1", "cmd2"], pre_tool_use = [...]
+        // Codex: [[hooks.Stop]] groups containing [[hooks.Stop.hooks]] entries.
         _ => {
-            let hooks_table = root
+            let hooks = root
                 .as_table_mut()
                 .ok_or("TOML root is not a table")?
                 .entry("hooks")
-                .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-
-            let hooks = hooks_table
+                .or_insert_with(|| toml::Value::Table(toml::Table::new()))
                 .as_table_mut()
                 .ok_or("hooks is not a table")?;
-
-            if let Some(cmd) = stop_cmd {
-                inject_toml_event(hooks, meta.stop_event.unwrap_or("stop"), cmd);
-            }
-            if let Some(cmd) = notif_cmd {
-                inject_toml_event(hooks, meta.notification_event.unwrap_or("notification"), cmd);
-            }
-            if let Some(cmd) = pretool_cmd {
-                inject_toml_event(hooks, meta.pretool_event.unwrap_or("pre_tool_use"), cmd);
-            }
-            if let Some(cmd) = posttool_cmd {
-                inject_toml_event(hooks, meta.posttool_event.unwrap_or("post_tool_use"), cmd);
+            let events = [
+                (meta.prompt_event, context_cmd),
+                (meta.title_event, title_cmd),
+                (meta.stop_event, stop_cmd),
+                (meta.notification_event, notif_cmd),
+                (meta.pretool_event, pretool_cmd),
+                (meta.posttool_event, posttool_cmd),
+            ];
+            for (event, cmd) in events {
+                if let (Some(event), Some(cmd)) = (event, cmd) {
+                    inject_toml_codex_event(hooks, event, cmd);
+                }
             }
         }
     }
 
-    let new_content = toml::to_string_pretty(&root)
-        .map_err(|e| format!("Failed to serialize TOML: {}", e))?;
-    fs::write(config_path, new_content)
-        .map_err(|e| format!("Failed to write config: {}", e))?;
+    let new_content =
+        toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {}", e))?;
+    fs::write(config_path, new_content).map_err(|e| format!("Failed to write config: {}", e))?;
 
     Ok(())
 }
 
 /// Insert or replace the deepNotifier hook for one event in Kimi's
-/// `[[hooks]]` array-of-tables config. Owned entries are recognised by
-/// KIMI_OWNERSHIP_MARKER in the command, so re-install is idempotent and
-/// user-written hooks for the same event are left untouched.
+/// `[[hooks]]` array-of-tables config without touching user-written hooks.
 fn inject_toml_kimi_event(hooks: &mut Vec<toml::Value>, event: &str, command: &str) {
     hooks.retain(|v| {
-        let owned = v
-            .get("command")
-            .and_then(|c| c.as_str())
-            .is_some_and(|c| c.contains(KIMI_OWNERSHIP_MARKER));
         let same_event = v
             .get("event")
             .and_then(|e| e.as_str())
             .is_some_and(|e| e == event);
-        !(owned && same_event)
+        !(is_owned_toml_entry(v) && same_event)
     });
     let mut entry = toml::Table::new();
     entry.insert("event".into(), toml::Value::String(event.into()));
@@ -674,43 +871,29 @@ fn inject_toml_kimi_event(hooks: &mut Vec<toml::Value>, event: &str, command: &s
     hooks.push(toml::Value::Table(entry));
 }
 
-fn inject_toml_event(
-    hooks: &mut toml::Table,
-    event_key: &str,
-    command: &str,
-) {
-    // Codex uses lowercase underscored keys: "pre_tool_use", "post_tool_use", "stop"
-    let key = event_key.to_lowercase().replace('.', "_");
-
-    let arr = hooks
-        .entry(&key)
-        .or_insert_with(|| toml::Value::Array(Vec::new()));
-
-    if let Some(arr) = arr.as_array_mut() {
-        // Remove existing deepNotifier commands (those containing INJECT_MARKER in comment)
-        arr.retain(|v| {
-            if let Some(s) = v.as_str() {
-                !s.contains(INJECT_MARKER)
-            } else {
-                true
-            }
-        });
-        // Add a comment marker by prepending to the command string
-        // TOML doesn't support per-value comments natively, so we add inline
-        let tagged = format!("#deepNotifier\n{}", command);
-        arr.push(toml::Value::String(tagged));
-    }
+fn inject_toml_codex_event(hooks: &mut toml::Table, event: &str, command: &str) {
+    let groups = hooks
+        .entry(event)
+        .or_insert_with(|| toml::Value::Array(Vec::new()))
+        .as_array_mut()
+        .expect("Codex hook event must be an array");
+    groups.retain(|group| !is_owned_toml_entry(group));
+    let entry = toml::Value::Table(toml::Table::from_iter([
+        ("type".into(), toml::Value::String("command".into())),
+        ("command".into(), toml::Value::String(command.into())),
+    ]));
+    let group = toml::Value::Table(toml::Table::from_iter([(
+        "hooks".into(),
+        toml::Value::Array(vec![entry]),
+    )]));
+    groups.push(group);
 }
 
 // ---- Removal functions ----
 
-fn remove_json_hooks(
-    cli_id: &str,
-    config_path: &Path,
-    meta: &CliMeta,
-) -> Result<usize, String> {
-    let content = fs::read_to_string(config_path)
-        .map_err(|e| format!("Failed to read config: {}", e))?;
+fn remove_json_hooks(cli_id: &str, config_path: &Path, meta: &CliMeta) -> Result<usize, String> {
+    let content =
+        fs::read_to_string(config_path).map_err(|e| format!("Failed to read config: {}", e))?;
     let mut root: serde_json::Value = serde_json::from_str(&content)
         .map_err(|e| format!("Failed to parse JSON config: {}", e))?;
 
@@ -725,101 +908,39 @@ fn remove_json_hooks(
         } else {
             project_dir.join(plugin_dir)
         };
-        let plugin_file = resolved.join("plugin.json");
-        if plugin_file.exists() {
-            fs::remove_file(&plugin_file).ok();
-            removed += 1;
+        for name in ["plugin.json", "index.js"] {
+            let plugin_file = resolved.join(name);
+            if plugin_file.exists() {
+                fs::remove_file(&plugin_file).ok();
+                removed += 1;
+            }
         }
     }
 
-    let hooks = match root.get_mut("hooks") {
-        Some(h) => h,
-        None => {
-            // Write back unchanged
-            let new_content = serde_json::to_string_pretty(&root)
-                .map_err(|e| format!("Failed to serialize JSON: {}", e))?;
-            fs::write(config_path, new_content).ok();
-            return Ok(removed);
-        }
-    };
-
-    match cli_id {
-        "gemini" => {
-            if let Some(obj) = hooks.as_object_mut() {
-                for (_event, val) in obj.iter_mut() {
-                    if let Some(arr) = val.as_array_mut() {
-                        let before = arr.len();
-                        arr.retain(|v| !v.get(INJECT_MARKER).is_some());
-                        removed += before - arr.len();
-                    }
-                }
-            }
-        }
-        _ => {
-            if let Some(obj) = hooks.as_object_mut() {
-                for (_event, val) in obj.iter_mut() {
-                    if let Some(arr) = val.as_array_mut() {
-                        let before = arr.len();
-                        arr.retain(|v| !v.get(INJECT_MARKER).is_some());
-                        removed += before - arr.len();
-                    }
-                }
-            }
-        }
+    if cli_id == "antigravity" {
+        removed += remove_antigravity_hooks(&mut root);
+    } else {
+        removed += remove_owned_json_hooks(&mut root);
     }
 
     let new_content = serde_json::to_string_pretty(&root)
         .map_err(|e| format!("Failed to serialize JSON: {}", e))?;
-    fs::write(config_path, new_content)
-        .map_err(|e| format!("Failed to write config: {}", e))?;
+    fs::write(config_path, new_content).map_err(|e| format!("Failed to write config: {}", e))?;
 
     Ok(removed)
 }
 
-fn remove_toml_hooks(
-    _cli_id: &str,
-    config_path: &Path,
-) -> Result<usize, String> {
-    let content = fs::read_to_string(config_path)
-        .map_err(|e| format!("Failed to read config: {}", e))?;
-    let mut root: toml::Value = toml::from_str(&content)
-        .map_err(|e| format!("Failed to parse TOML: {}", e))?;
+fn remove_toml_hooks(_cli_id: &str, config_path: &Path) -> Result<usize, String> {
+    let content =
+        fs::read_to_string(config_path).map_err(|e| format!("Failed to read config: {}", e))?;
+    let mut root: toml::Value =
+        toml::from_str(&content).map_err(|e| format!("Failed to parse TOML: {}", e))?;
 
-    let mut removed = 0;
+    let removed = remove_owned_toml_hooks(&mut root);
 
-    if let Some(hooks) = root.get_mut("hooks") {
-        // Codex shape: hooks is a table of event -> string array
-        if let Some(table) = hooks.as_table_mut() {
-            for (_key, val) in table.iter_mut() {
-                if let Some(arr) = val.as_array_mut() {
-                    let before = arr.len();
-                    arr.retain(|v| {
-                        if let Some(s) = v.as_str() {
-                            !s.starts_with("#deepNotifier")
-                        } else {
-                            true
-                        }
-                    });
-                    removed += before - arr.len();
-                }
-            }
-        }
-        // Kimi shape: hooks is an array of { event, command } tables
-        if let Some(arr) = hooks.as_array_mut() {
-            let before = arr.len();
-            arr.retain(|v| {
-                !v.get("command")
-                    .and_then(|c| c.as_str())
-                    .is_some_and(|c| c.contains(KIMI_OWNERSHIP_MARKER))
-            });
-            removed += before - arr.len();
-        }
-    }
-
-    let new_content = toml::to_string_pretty(&root)
-        .map_err(|e| format!("Failed to serialize TOML: {}", e))?;
-    fs::write(config_path, new_content)
-        .map_err(|e| format!("Failed to write config: {}", e))?;
+    let new_content =
+        toml::to_string_pretty(&root).map_err(|e| format!("Failed to serialize TOML: {}", e))?;
+    fs::write(config_path, new_content).map_err(|e| format!("Failed to write config: {}", e))?;
 
     Ok(removed)
 }
@@ -851,18 +972,23 @@ fn read_dsh_patch(config_path: &Path) -> Result<Vec<serde_yaml::Value>, String> 
     if !config_path.exists() {
         return Ok(Vec::new());
     }
-    let content = fs::read_to_string(config_path)
-        .map_err(|e| format!("Failed to read config: {}", e))?;
+    let content =
+        fs::read_to_string(config_path).map_err(|e| format!("Failed to read config: {}", e))?;
     if content.trim().is_empty() {
         return Ok(Vec::new());
     }
-    serde_yaml::from_str(&content)
-        .map_err(|e| format!("Failed to parse cordis.patch.yml (top level must be a list of plugin entries): {}", e))
+    serde_yaml::from_str(&content).map_err(|e| {
+        format!(
+            "Failed to parse cordis.patch.yml (top level must be a list of plugin entries): {}",
+            e
+        )
+    })
 }
 
 fn inject_yaml_dsh(
     config_path: &Path,
     stop_cmd: Option<&str>,
+    context_cmd: Option<&str>,
     pretool_cmd: Option<&str>,
     posttool_cmd: Option<&str>,
     meta: &CliMeta,
@@ -871,13 +997,13 @@ fn inject_yaml_dsh(
     // 1. Write the Claude Code format hooks.json we own outright.
     let hooks_json = deepseek_hooks_json_path(home_dir);
     let mut hooks_obj = serde_json::Map::new();
+    inject_standard_event(&mut hooks_obj, meta.prompt_event, context_cmd);
     inject_standard_event(&mut hooks_obj, meta.stop_event, stop_cmd);
     inject_standard_event(&mut hooks_obj, meta.pretool_event, pretool_cmd);
     inject_standard_event(&mut hooks_obj, meta.posttool_event, posttool_cmd);
     let hooks_doc = serde_json::json!({ "hooks": hooks_obj });
     if let Some(parent) = hooks_json.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create hooks dir: {}", e))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Failed to create hooks dir: {}", e))?;
     }
     let hooks_content = serde_json::to_string_pretty(&hooks_doc)
         .map_err(|e| format!("Failed to serialize hooks.json: {}", e))?;
@@ -920,8 +1046,7 @@ fn inject_yaml_dsh(
 
     let out = serde_yaml::to_string(&entries)
         .map_err(|e| format!("Failed to serialize cordis.patch.yml: {}", e))?;
-    fs::write(config_path, out)
-        .map_err(|e| format!("Failed to write cordis.patch.yml: {}", e))?;
+    fs::write(config_path, out).map_err(|e| format!("Failed to write cordis.patch.yml: {}", e))?;
 
     Ok(())
 }
@@ -955,7 +1080,10 @@ mod tests {
     use crate::hook::cli_configs::all_cli_metas;
 
     fn kimi_meta() -> CliMeta {
-        all_cli_metas().into_iter().find(|m| m.id == "kimi").unwrap()
+        all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "kimi")
+            .unwrap()
     }
 
     #[test]
@@ -963,11 +1091,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("dn-kimi-inject-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("config.toml");
-        fs::write(
-            &cfg,
-            "default_model = \"k\"\nhooks = []\n",
-        )
-        .unwrap();
+        fs::write(&cfg, "default_model = \"k\"\nhooks = []\n").unwrap();
 
         let meta = kimi_meta();
         let install = |cfg: &Path| {
@@ -976,6 +1100,8 @@ mod tests {
                 cfg,
                 Some("node -e \"stop /hook/cli\""),
                 Some("node -e \"notif /hook/cli\""),
+                Some("node -e \"prompt /hook/cli\""),
+                Some("node -e \"title /hook/cli\""),
                 Some("node -e \"pre /hook/cli\""),
                 Some("node -e \"post /hook/cli\""),
                 &meta,
@@ -984,44 +1110,249 @@ mod tests {
         };
         install(&cfg);
 
-        let root: toml::Value =
-            toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
         let hooks = root["hooks"].as_array().unwrap();
-        // 4 owned entries; scalar keys preserved
-        assert_eq!(hooks.len(), 4);
+        assert_eq!(hooks.len(), 6);
         assert_eq!(root["default_model"].as_str().unwrap(), "k");
-        let owned: Vec<_> = hooks
-            .iter()
-            .filter(|h| {
-                h["command"].as_str().unwrap().contains(KIMI_OWNERSHIP_MARKER)
-            })
-            .collect();
-        assert_eq!(owned.len(), 4);
-        let mut events: Vec<_> = owned
+        let mut events: Vec<_> = hooks
             .iter()
             .map(|h| h["event"].as_str().unwrap().to_string())
             .collect();
         events.sort();
-        assert_eq!(events, ["Notification", "PostToolUse", "PreToolUse", "Stop"]);
+        assert_eq!(
+            events,
+            [
+                "Notification",
+                "PostToolUse",
+                "PreToolUse",
+                "SessionStart",
+                "Stop",
+                "TurnStarted",
+            ]
+        );
 
-        // Re-install must not duplicate entries
         install(&cfg);
-        let root: toml::Value =
-            toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
-        assert_eq!(root["hooks"].as_array().unwrap().len(), 4);
-
-        // Removal strips all owned entries
-        let removed = remove_toml_hooks("kimi", &cfg).unwrap();
-        assert_eq!(removed, 4);
-        let root: toml::Value =
-            toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(root["hooks"].as_array().unwrap().len(), 6);
+        assert_eq!(remove_toml_hooks("kimi", &cfg).unwrap(), 6);
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
         assert_eq!(root["hooks"].as_array().unwrap().len(), 0);
+        fs::remove_dir_all(&dir).ok();
+    }
 
+    #[test]
+    fn every_cli_has_a_prompt_capture_strategy() {
+        for cli in all_cli_metas() {
+            if cli.id != "opencode" {
+                assert!(cli.prompt_event.is_some(), "{} has no prompt event", cli.id);
+            }
+        }
+        assert_eq!(kimi_meta().title_event, Some("SessionStart"));
+        assert_eq!(
+            all_cli_metas()
+                .into_iter()
+                .find(|m| m.id == "gemini")
+                .unwrap()
+                .stop_event,
+            Some("AfterAgent")
+        );
+    }
+
+    #[test]
+    fn codex_inject_uses_current_nested_groups() {
+        let dir = std::env::temp_dir().join(format!("dn-codex-inject-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.toml");
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "codex")
+            .unwrap();
+        inject_toml(
+            "codex",
+            &cfg,
+            Some("node -e \"stop /hook/cli\""),
+            None,
+            Some("node -e \"prompt /hook/cli\""),
+            None,
+            Some("node -e \"pre /hook/cli\""),
+            Some("node -e \"post /hook/cli\""),
+            &meta,
+        )
+        .unwrap();
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        for event in ["Stop", "UserPromptSubmit", "PreToolUse", "PostToolUse"] {
+            let groups = root["hooks"][event].as_array().unwrap();
+            assert_eq!(groups.len(), 1);
+            assert!(groups[0]["hooks"][0]["command"]
+                .as_str()
+                .unwrap()
+                .contains("/hook/cli"));
+        }
+        assert_eq!(remove_toml_hooks("codex", &cfg).unwrap(), 4);
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(root["hooks"].as_table().unwrap().len(), 0);
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn json_install_replaces_legacy_and_stale_owned_hooks() {
+        let dir = std::env::temp_dir().join(format!("dn-json-upgrade-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("settings.json");
+        fs::write(
+            &cfg,
+            r##"{
+              "hooks": {
+                "Stop": [
+                  { "hooks": [{ "type": "command", "command": "echo user" }] },
+                  { "hooks": [{ "type": "command", "command": "curl http://localhost:3927/hook/cli" }] }
+                ],
+                "OldEvent": ["#deepNotifier old command"]
+              }
+            }"##,
+        )
+        .unwrap();
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "claude")
+            .unwrap();
+        let install = || {
+            inject_json(
+                "claude",
+                &cfg,
+                3927,
+                Some("node -e \"stop /hook/cli\""),
+                Some("node -e \"notification /hook/cli\""),
+                Some("node -e \"prompt /hook/cli\""),
+                Some("node -e \"title /hook/cli\""),
+                Some("node -e \"pre /hook/cli\""),
+                Some("node -e \"post /hook/cli\""),
+                &meta,
+            )
+            .unwrap()
+        };
+        install();
+        install();
+
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        let stop = root["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stop.len(), 2);
+        assert_eq!(stop[0]["hooks"][0]["command"].as_str(), Some("echo user"));
+        assert_eq!(
+            stop.iter()
+                .filter(|entry| is_owned_json_entry(entry))
+                .count(),
+            1
+        );
+        assert!(root["hooks"]["OldEvent"].as_array().unwrap().is_empty());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn codex_install_removes_legacy_strings_and_stale_events() {
+        let dir = std::env::temp_dir().join(format!("dn-codex-upgrade-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.toml");
+        fs::write(
+            &cfg,
+            r##"[hooks]
+Stop = ["#deepNotifier old command", "echo user"]
+OldEvent = ["curl http://localhost:3927/hook/cli"]
+"##,
+        )
+        .unwrap();
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "codex")
+            .unwrap();
+        let install = || {
+            inject_toml(
+                "codex",
+                &cfg,
+                Some("node -e \"stop /hook/cli\""),
+                None,
+                Some("node -e \"prompt /hook/cli\""),
+                None,
+                Some("node -e \"pre /hook/cli\""),
+                Some("node -e \"post /hook/cli\""),
+                &meta,
+            )
+            .unwrap()
+        };
+        install();
+        install();
+
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        let stop = root["hooks"]["Stop"].as_array().unwrap();
+        assert_eq!(stop.len(), 2);
+        assert_eq!(stop[0].as_str(), Some("echo user"));
+        assert_eq!(
+            stop.iter()
+                .filter(|entry| is_owned_toml_entry(entry))
+                .count(),
+            1
+        );
+        assert!(root["hooks"].get("OldEvent").is_none());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn kimi_install_removes_stale_rules_without_touching_user_hooks() {
+        let dir = std::env::temp_dir().join(format!("dn-kimi-upgrade-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("config.toml");
+        fs::write(
+            &cfg,
+            r#"[[hooks]]
+event = "OldEvent"
+command = "curl http://localhost:3927/hook/cli"
+
+[[hooks]]
+event = "Stop"
+command = "node -e \"old /hook/cli\""
+
+[[hooks]]
+event = "Stop"
+command = "echo user"
+"#,
+        )
+        .unwrap();
+        let meta = kimi_meta();
+        inject_toml(
+            "kimi",
+            &cfg,
+            Some("node -e \"stop /hook/cli\""),
+            None,
+            None,
+            None,
+            None,
+            None,
+            &meta,
+        )
+        .unwrap();
+
+        let root: toml::Value = toml::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        let hooks = root["hooks"].as_array().unwrap();
+        assert_eq!(hooks.len(), 2);
+        assert_eq!(
+            hooks
+                .iter()
+                .filter(|entry| is_owned_toml_entry(entry))
+                .count(),
+            1
+        );
+        assert!(hooks
+            .iter()
+            .any(|entry| entry["command"].as_str() == Some("echo user")));
         fs::remove_dir_all(&dir).ok();
     }
 
     fn deepseek_meta() -> CliMeta {
-        all_cli_metas().into_iter().find(|m| m.id == "deepseek").unwrap()
+        all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "deepseek")
+            .unwrap()
     }
 
     #[test]
@@ -1038,6 +1369,7 @@ mod tests {
             inject_yaml_dsh(
                 patch,
                 Some("node -e \"stop /hook/cli\""),
+                Some("node -e \"prompt /hook/cli\""),
                 Some("node -e \"pre /hook/cli\""),
                 Some("node -e \"post /hook/cli\""),
                 &meta,
@@ -1067,14 +1399,17 @@ mod tests {
         assert!(config_path_str.contains(DSH_OWNERSHIP_MARKER));
         assert!(!config_path_str.contains('\\'));
 
-        // hooks.json: Claude Code format with Stop/PreToolUse/PostToolUse
+        // hooks.json includes prompt capture alongside completion/approval events.
         let hooks_json = deepseek_hooks_json_path(&home);
         let doc: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&hooks_json).unwrap()).unwrap();
         let hooks = doc["hooks"].as_object().unwrap();
         let mut events: Vec<_> = hooks.keys().cloned().collect();
         events.sort();
-        assert_eq!(events, ["PostToolUse", "PreToolUse", "Stop"]);
+        assert_eq!(
+            events,
+            ["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit"]
+        );
         for (_event, groups) in hooks {
             assert!(groups[0]["hooks"][0]["deepNotifier"].as_bool().unwrap());
         }
@@ -1091,6 +1426,197 @@ mod tests {
         assert_eq!(entries[0]["name"].as_str().unwrap(), "other-plugin");
         assert!(!hooks_json.exists());
 
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn antigravity_inject_reinstall_and_remove_roundtrip() {
+        let dir =
+            std::env::temp_dir().join(format!("dn-antigravity-inject-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("hooks.json");
+        fs::write(
+            &cfg,
+            r#"{
+              "user-hook": {
+                "Stop": [{ "type": "command", "command": "echo user" }]
+              }
+            }"#,
+        )
+        .unwrap();
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "antigravity")
+            .unwrap();
+        inject_json(
+            "antigravity",
+            &cfg,
+            3927,
+            Some("stop /hook/cli"),
+            None,
+            Some("prompt /hook/cli"),
+            None,
+            Some("pre /hook/cli"),
+            Some("post /hook/cli"),
+            &meta,
+        )
+        .unwrap();
+
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert!(root.get("hooks").is_none());
+        assert_eq!(
+            root["user-hook"]["Stop"][0]["command"].as_str(),
+            Some("echo user")
+        );
+        let owned = &root["deepnotifier"];
+        assert_eq!(owned["enabled"].as_bool(), Some(true));
+        assert_eq!(
+            owned["PreInvocation"][0]["command"].as_str(),
+            Some("prompt /hook/cli")
+        );
+        assert_eq!(owned["Stop"][0]["command"].as_str(), Some("stop /hook/cli"));
+        assert_eq!(
+            owned["PreToolUse"][0]["hooks"][0]["command"].as_str(),
+            Some("pre /hook/cli")
+        );
+        assert_eq!(
+            owned["PostToolUse"][0]["hooks"][0]["command"].as_str(),
+            Some("post /hook/cli")
+        );
+
+        inject_json(
+            "antigravity",
+            &cfg,
+            3927,
+            Some("new-stop /hook/cli"),
+            None,
+            Some("new-prompt /hook/cli"),
+            None,
+            None,
+            None,
+            &meta,
+        )
+        .unwrap();
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(
+            root["deepnotifier"]["Stop"][0]["command"].as_str(),
+            Some("new-stop /hook/cli")
+        );
+        assert!(root["deepnotifier"].get("PreToolUse").is_none());
+        assert!(root["deepnotifier"].get("PostToolUse").is_none());
+
+        assert_eq!(remove_json_hooks("antigravity", &cfg, &meta).unwrap(), 2);
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert!(root.get("deepnotifier").is_none());
+        assert!(root.get("user-hook").is_some());
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn workbuddy_json_roundtrip_preserves_user_hooks_and_checks_disable_flag() {
+        let dir = std::env::temp_dir().join(format!("dn-workbuddy-inject-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("settings.json");
+        fs::write(
+            &cfg,
+            r#"{
+              "model": "user-model",
+              "hooks": {
+                "Stop": [{ "hooks": [{ "type": "command", "command": "echo user" }] }]
+              }
+            }"#,
+        )
+        .unwrap();
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "workbuddy")
+            .unwrap();
+        let install = || {
+            inject_json(
+                "workbuddy",
+                &cfg,
+                3927,
+                Some("stop /hook/cli"),
+                Some("notification /hook/cli"),
+                Some("prompt /hook/cli"),
+                None,
+                Some("pre /hook/cli"),
+                Some("post /hook/cli"),
+                &meta,
+            )
+            .unwrap()
+        };
+        install();
+        install();
+
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(root["model"].as_str(), Some("user-model"));
+        assert_eq!(root["hooks"].as_object().unwrap().len(), 5);
+        assert_eq!(root["hooks"]["Stop"].as_array().unwrap().len(), 2);
+        assert_eq!(remove_json_hooks("workbuddy", &cfg, &meta).unwrap(), 5);
+        let root: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+        assert_eq!(root["hooks"]["Stop"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            root["hooks"]["Stop"][0]["hooks"][0]["command"].as_str(),
+            Some("echo user")
+        );
+
+        let mut root = root;
+        root["disableAllHooks"] = serde_json::Value::Bool(true);
+        fs::write(&cfg, serde_json::to_string_pretty(&root).unwrap()).unwrap();
+        let error = inject_json(
+            "workbuddy",
+            &cfg,
+            3927,
+            Some("stop /hook/cli"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            &meta,
+        )
+        .unwrap_err();
+        assert!(error.contains("disableAllHooks"));
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn opencode_writes_native_dual_version_plugin() {
+        let dir = std::env::temp_dir().join(format!("dn-opencode-inject-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("opencode.json");
+        fs::write(&cfg, "{}").unwrap();
+        let meta = all_cli_metas()
+            .into_iter()
+            .find(|m| m.id == "opencode")
+            .unwrap();
+        inject_json(
+            "opencode",
+            &cfg,
+            3927,
+            Some("stop /hook/cli"),
+            Some("notification /hook/cli"),
+            None,
+            None,
+            Some("pre /hook/cli"),
+            Some("post /hook/cli"),
+            &meta,
+        )
+        .unwrap();
+        let plugin = dir.join(".opencode/plugins/deepnotifier/index.js");
+        let source = fs::read_to_string(&plugin).unwrap();
+        assert!(source.contains("const PORT = 3927"));
+        assert!(source.contains("const APPROVAL_ENABLED = true"));
+        assert!(source.contains("ctx.session.hook(\"prompt\""));
+        assert!(source.contains("server: DeepNotifier"));
+        assert_eq!(remove_json_hooks("opencode", &cfg, &meta).unwrap(), 2);
+        assert!(!plugin.exists());
         fs::remove_dir_all(&dir).ok();
     }
 }

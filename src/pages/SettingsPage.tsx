@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   Globe,
   Webhook,
@@ -6,13 +7,12 @@ import {
   Bell,
   Moon,
   Clock,
-  Presentation,
-  ListTodo,
   Terminal,
   RotateCcw,
   AlertTriangle,
-  Bug,
-  Server,
+  CircleHelp,
+  ChevronRight,
+  ArrowLeft,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useConfig } from "@/hooks/useConfig";
@@ -20,39 +20,55 @@ import { usePlatform } from "@/hooks/usePlatform";
 import { useI18n } from "@/i18n";
 import { Button } from "@/components/ui/Button";
 import { GeneralSettings } from "@/components/settings/GeneralSettings";
-import { WebhookSettings } from "@/components/settings/WebhookSettings";
 import { PollSettings } from "@/components/settings/PollSettings";
-import { NotificationSettings } from "@/components/settings/NotificationSettings";
+import { AlertSettings } from "@/components/settings/AlertSettings";
+import { MobileAlertSettings } from "@/components/settings/MobileAlertSettings";
 import { DndSettings } from "@/components/settings/DndSettings";
 import { PomodoroSettings } from "@/components/settings/PomodoroSettings";
-import { MarqueeSettings } from "@/components/settings/MarqueeSettings";
-import { TodoSettings } from "@/components/settings/TodoSettings";
 import { HookSettings } from "@/components/settings/HookSettings";
-import { ServerSettings } from "@/components/settings/ServerSettings";
-import { DebugFocus } from "@/components/settings/DebugFocus";
+import { SubscriptionSettings } from "@/components/settings/SubscriptionSettings";
+import { HelpAbout } from "@/components/settings/HelpAbout";
 
 type Section =
   | "general"
-  | "webhook"
   | "poll"
+  | "subscription"
   | "notification"
   | "dnd"
   | "pomodoro"
-  | "marquee"
   | "hook"
-  | "todo"
-  | "server"
-  | "debug";
+  | "help";
 
-// Desktop-only sections, hidden on mobile platforms.
-const DESKTOP_ONLY: Section[] = ["marquee", "hook", "debug"];
+const DESKTOP_SECTIONS: Section[] = [
+  "general",
+  "notification",
+  "subscription",
+  "poll",
+  "hook",
+  "dnd",
+  "pomodoro",
+  "help",
+];
+const MOBILE_SECTIONS: Section[] = ["subscription", "notification", "general", "help"];
 
 export function SettingsPage() {
   const { config, loading, update, reset } = useConfig();
   const { isMobile } = usePlatform();
   const t = useI18n();
-  const [activeSection, setActiveSection] = useState<Section>("general");
+  const [activeSection, setActiveSection] = useState<Section>(
+    isMobile ? "subscription" : "general",
+  );
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [searchParams] = useSearchParams();
+
+  useEffect(() => {
+    const requested = searchParams.get("section") as Section | null;
+    if (!requested || !DESKTOP_SECTIONS.includes(requested)) return;
+    if (isMobile && !MOBILE_SECTIONS.includes(requested)) return;
+    setActiveSection(requested);
+    if (isMobile) setMobileDetailOpen(true);
+  }, [searchParams, isMobile]);
 
   if (loading) {
     return (
@@ -64,20 +80,17 @@ export function SettingsPage() {
 
   const allSections: { id: Section; label: string; icon: typeof Globe }[] = [
     { id: "general", label: t.settings.sections.general, icon: Globe },
-    { id: "webhook", label: t.settings.sections.webhook, icon: Webhook },
-    { id: "poll", label: t.settings.sections.poll, icon: Rss },
     { id: "notification", label: t.settings.sections.notifications, icon: Bell },
+    { id: "subscription", label: t.settings.sections.subscription, icon: Webhook },
+    { id: "poll", label: t.settings.sections.poll, icon: Rss },
+    { id: "hook", label: t.settings.sections.hook, icon: Terminal },
     { id: "dnd", label: t.settings.sections.dnd, icon: Moon },
     { id: "pomodoro", label: t.settings.sections.pomodoro, icon: Clock },
-    { id: "marquee", label: t.settings.sections.marquee, icon: Presentation },
-    { id: "hook", label: t.settings.sections.hook, icon: Terminal },
-    { id: "todo", label: t.settings.sections.todo, icon: ListTodo },
-    { id: "server", label: t.settings.sections.server, icon: Server },
-    { id: "debug", label: "Debug Focus", icon: Bug },
+    { id: "help", label: t.settings.sections.help, icon: CircleHelp },
   ];
-  const sections = allSections.filter(
-    (s) => !isMobile || !DESKTOP_ONLY.includes(s.id),
-  );
+  const sections = isMobile
+    ? MOBILE_SECTIONS.map((id) => allSections.find((section) => section.id === id)!)
+    : allSections;
 
   const renderSection = () => {
     switch (activeSection) {
@@ -85,14 +98,9 @@ export function SettingsPage() {
         return (
           <GeneralSettings
             config={config.general}
+            notificationConfig={config.notification}
             onChange={(v) => update("general", v)}
-          />
-        );
-      case "webhook":
-        return (
-          <WebhookSettings
-            config={config.webhook}
-            onChange={(v) => update("webhook", v)}
+            onNotificationChange={(v) => update("notification", v)}
           />
         );
       case "poll":
@@ -102,11 +110,29 @@ export function SettingsPage() {
             onChange={(v) => update("poll", v)}
           />
         );
-      case "notification":
+      case "subscription":
         return (
-          <NotificationSettings
+          <SubscriptionSettings
+            webhookConfig={config.webhook}
+            serverConfig={config.server}
+            onWebhookChange={(v) => update("webhook", v)}
+            onServerChange={(v) => update("server", v)}
+          />
+        );
+      case "notification":
+        return isMobile ? (
+          <MobileAlertSettings
+            notificationConfig={config.notification}
+            todoConfig={config.todo}
+            onNotificationChange={(v) => update("notification", v)}
+            onTodoChange={(v) => update("todo", v)}
+          />
+        ) : (
+          <AlertSettings
             config={config.notification}
+            marqueeConfig={config.marquee}
             onChange={(v) => update("notification", v)}
+            onMarqueeChange={(v) => update("marquee", v)}
           />
         );
       case "dnd":
@@ -120,41 +146,133 @@ export function SettingsPage() {
         return (
           <PomodoroSettings
             config={config.timer}
+            todoConfig={config.todo}
             onChange={(v) => update("timer", v)}
-          />
-        );
-      case "marquee":
-        return (
-          <MarqueeSettings
-            config={config.marquee}
-            onChange={(v) => update("marquee", v)}
+            onTodoChange={(v) => update("todo", v)}
           />
         );
       case "hook":
         return (
           <HookSettings
             config={config.hook}
+            notification={config.notification}
+            highlightCliIds={searchParams.get("cli") ?? ""}
             onChange={(v) => update("hook", v)}
+            onOpenNotificationAlerts={() => setActiveSection("notification")}
           />
         );
-      case "todo":
-        return (
-          <TodoSettings
-            config={config.todo}
-            onChange={(v) => update("todo", v)}
-          />
-        );
-      case "server":
-        return (
-          <ServerSettings
-            config={config.server}
-            onChange={(v) => update("server", v)}
-          />
-        );
-      case "debug":
-        return <DebugFocus />;
+      case "help":
+        return <HelpAbout />;
     }
   };
+
+  const resetControl = isMobile ? (
+    confirmReset ? (
+      <div className="space-y-3 rounded-md border border-red/15 bg-red-dim p-3">
+        <p className="text-xs leading-5 text-text-secondary">{t.mobile.resetConfirm}</p>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="danger"
+            onClick={async () => {
+              await reset();
+              setConfirmReset(false);
+            }}
+          >
+            <AlertTriangle size={12} /> {t.mobile.confirm}
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setConfirmReset(false)}>
+            {t.settings.poll.cancel}
+          </Button>
+        </div>
+      </div>
+    ) : (
+      <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
+        <RotateCcw size={12} /> {t.mobile.resetSettings}
+      </Button>
+    )
+  ) : confirmReset ? (
+    <>
+      <span className="text-xs text-text-muted font-medium">确认恢复默认设置？</span>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={async () => {
+          await reset();
+          setConfirmReset(false);
+        }}
+      >
+        <AlertTriangle size={12} /> 确认
+      </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => setConfirmReset(false)}
+        className="text-text-muted hover:text-text"
+      >
+        取消
+      </Button>
+    </>
+  ) : (
+    <Button size="sm" variant="ghost" onClick={() => setConfirmReset(true)}>
+      <RotateCcw size={12} /> {t.settings.reset}
+    </Button>
+  );
+
+  if (isMobile) {
+    if (!mobileDetailOpen) {
+      return (
+        <div className="h-full overflow-auto p-3">
+          <header className="mb-4 px-1">
+            <h1 className="text-lg font-semibold tracking-tight text-text">
+              {t.settings.title}
+            </h1>
+            <p className="mt-0.5 text-xs text-text-muted">{t.settings.subtitle}</p>
+          </header>
+          <div className="divide-y divide-border-subtle rounded-md border border-border-subtle bg-white">
+            {sections.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setActiveSection(id);
+                  setMobileDetailOpen(true);
+                  setConfirmReset(false);
+                }}
+                className="flex min-h-14 w-full items-center gap-3 px-4 text-left active:bg-bg-layer"
+              >
+                <Icon size={19} className="shrink-0 text-accent" />
+                <span className="flex-1 text-sm font-medium">{label}</span>
+                <ChevronRight size={16} className="text-text-muted" />
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="h-full overflow-auto p-3">
+        <button
+          type="button"
+          onClick={() => {
+            setMobileDetailOpen(false);
+            setConfirmReset(false);
+          }}
+          className="mb-3 flex min-h-10 items-center gap-1.5 text-sm font-medium text-accent"
+        >
+          <ArrowLeft size={17} /> {t.mobile.back}
+        </button>
+        <h2 className="mb-4 px-1 text-lg font-semibold text-text">
+          {sections.find((section) => section.id === activeSection)?.label}
+        </h2>
+        <div className="rounded-md border border-border-subtle bg-white p-4 shadow-sm">
+          {renderSection()}
+        </div>
+        {activeSection === "general" && <div className="mt-4">{resetControl}</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="p-2.5 h-full flex flex-col">
@@ -167,41 +285,7 @@ export function SettingsPage() {
             {t.settings.subtitle}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          {confirmReset ? (
-            <>
-              <span className="text-xs text-text-muted font-medium">
-                确认恢复默认设置？
-              </span>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  await reset();
-                  setConfirmReset(false);
-                }}
-              >
-                <AlertTriangle size={12} /> 确认
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => setConfirmReset(false)}
-                className="text-text-muted hover:text-text"
-              >
-                取消
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => setConfirmReset(true)}
-            >
-              <RotateCcw size={12} /> {t.settings.reset}
-            </Button>
-          )}
-        </div>
+        <div className="flex items-center gap-2">{resetControl}</div>
       </header>
 
       <div className="flex gap-2 flex-1 overflow-hidden max-sm:flex-col">

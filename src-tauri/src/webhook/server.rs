@@ -1,7 +1,7 @@
 use crate::state::AppState;
 use crate::webhook::handlers;
-use axum::Router;
 use axum::routing::post;
+use axum::Router;
 use std::sync::Arc;
 use tauri::Emitter;
 
@@ -14,7 +14,9 @@ pub fn start(app_handle: tauri::AppHandle, state: AppState) {
             .route("/webhook/github", post(handlers::github_handler))
             .route("/webhook/gitlab", post(handlers::gitlab_handler))
             .route("/webhook/bitbucket", post(handlers::bitbucket_handler))
-            .route("/webhook/custom", post(handlers::custom_handler));
+            .route("/webhook/custom", post(handlers::custom_handler))
+            .route("/todos", post(crate::todo::server::handle_push))
+            .route("/todos/", post(crate::todo::server::handle_push));
         // CLI-hook route: approval-session tracking is desktop-only.
         #[cfg(desktop)]
         let app = app.route("/hook/cli", post(handlers::cli_handler));
@@ -27,7 +29,8 @@ pub fn start(app_handle: tauri::AppHandle, state: AppState) {
             Ok(l) => l,
             Err(e) => {
                 tracing::error!("Failed to bind webhook server on port {}: {}", port, e);
-                let _ = app_handle.emit("webhook-error", format!("Port {} bind failed: {}", port, e));
+                let _ =
+                    app_handle.emit("webhook-error", format!("Port {} bind failed: {}", port, e));
                 return;
             }
         };

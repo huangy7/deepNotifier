@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::mem;
 use std::path::Path;
 
+use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Diagnostics::Debug::ReadProcessMemory;
@@ -9,20 +10,17 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS,
 };
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
-    PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, EnumWindows, GetAncestor, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-    GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY,
-    GA_ROOT, GW_OWNER, GWL_EXSTYLE, SW_RESTORE, WS_EX_TOOLWINDOW,
+    GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY, GA_ROOT,
+    GWL_EXSTYLE, GW_OWNER, SW_RESTORE, WS_EX_TOOLWINDOW,
 };
-use windows::core::{BOOL, PWSTR};
 
-pub use windows::Win32::System::Console::{
-    AttachConsole, FreeConsole, GetConsoleWindow,
-};
+pub use windows::Win32::System::Console::{AttachConsole, FreeConsole, GetConsoleWindow};
 
 use ntapi::ntpebteb::PEB;
 use ntapi::ntpsapi::{
@@ -59,14 +57,31 @@ struct UnicodeStringLocal {
 
 /// Known IDE / terminal host process names.
 const HOST_PROCESSES: &[&str] = &[
-    "Code.exe", "Code - Insiders.exe", "VSCodium.exe", "Cursor.exe",
-    "windsurf.exe", "Trae.exe",
-    "goland64.exe", "idea64.exe", "pycharm64.exe", "webstorm64.exe",
-    "clion64.exe", "rider64.exe", "phpstorm64.exe", "rubymine64.exe",
-    "datagrip64.exe", "studio64.exe", "fleet.exe",
-    "WindowsTerminal.exe", "wt.exe",
-    "powershell.exe", "pwsh.exe", "cmd.exe",
-    "alacritty.exe", "wezterm-gui.exe", "mintty.exe",
+    "Code.exe",
+    "Code - Insiders.exe",
+    "VSCodium.exe",
+    "Cursor.exe",
+    "windsurf.exe",
+    "Trae.exe",
+    "goland64.exe",
+    "idea64.exe",
+    "pycharm64.exe",
+    "webstorm64.exe",
+    "clion64.exe",
+    "rider64.exe",
+    "phpstorm64.exe",
+    "rubymine64.exe",
+    "datagrip64.exe",
+    "studio64.exe",
+    "fleet.exe",
+    "WindowsTerminal.exe",
+    "wt.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "cmd.exe",
+    "alacritty.exe",
+    "wezterm-gui.exe",
+    "mintty.exe",
 ];
 
 // ── Process snapshot ──────────────────────────────────────────────
@@ -88,11 +103,11 @@ fn snapshot_processes() -> Option<Vec<ProcessInfo>> {
             loop {
                 // szExeFile is [i8; 260] in windows 0.62, cast to u8 then u16
                 let name_bytes: &[i8] = &entry.szExeFile;
-                let end = name_bytes.iter().position(|&c| c == 0).unwrap_or(name_bytes.len());
-                let name: String = name_bytes[..end]
+                let end = name_bytes
                     .iter()
-                    .map(|&c| c as u8 as char)
-                    .collect();
+                    .position(|&c| c == 0)
+                    .unwrap_or(name_bytes.len());
+                let name: String = name_bytes[..end].iter().map(|&c| c as u8 as char).collect();
                 result.push(ProcessInfo {
                     pid: entry.th32ProcessID,
                     parent_pid: entry.th32ParentProcessID,
@@ -262,13 +277,20 @@ unsafe extern "system" fn enum_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     } else {
         String::new()
     };
-    ctx.windows.push(WindowInfo { hwnd, pid, title, _rect: rect });
+    ctx.windows.push(WindowInfo {
+        hwnd,
+        pid,
+        title,
+        _rect: rect,
+    });
     BOOL::from(true)
 }
 
 /// Pick best window: prefer one with a title, otherwise the first.
 fn pick_best_window(ws: &[WindowInfo]) -> Option<&WindowInfo> {
-    ws.iter().find(|w| !w.title.is_empty()).or_else(|| ws.first())
+    ws.iter()
+        .find(|w| !w.title.is_empty())
+        .or_else(|| ws.first())
 }
 
 // ── Strategy 4: CWD → window title matching ───────────────────────
@@ -279,12 +301,7 @@ fn pick_best_window(ws: &[WindowInfo]) -> Option<&WindowInfo> {
 /// the CurrentDirectory offset within RTL_USER_PROCESS_PARAMETERS.
 fn read_process_cwd(pid: u32) -> Option<String> {
     unsafe {
-        let h = OpenProcess(
-            PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
-            false,
-            pid,
-        )
-        .ok()?;
+        let h = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, false, pid).ok()?;
 
         let mut pbi: PROCESS_BASIC_INFORMATION = mem::zeroed();
         let status = NtQueryInformationProcess(
@@ -469,7 +486,11 @@ pub fn capture_foreground_pid() -> Option<u32> {
         }
         let mut pid: u32 = 0;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 { None } else { Some(pid) }
+        if pid == 0 {
+            None
+        } else {
+            Some(pid)
+        }
     }
 }
 
@@ -487,7 +508,12 @@ fn find_console_window_for_pid(pid: u32) -> Option<HWND> {
         }
         let root = GetAncestor(hwnd, GA_ROOT);
         let result = if root.0.is_null() { hwnd } else { root };
-        tracing::info!(pid, ?hwnd, ?result, "find_console_window_for_pid: found via AttachConsole");
+        tracing::info!(
+            pid,
+            ?hwnd,
+            ?result,
+            "find_console_window_for_pid: found via AttachConsole"
+        );
         Some(result)
     }
 }
@@ -503,9 +529,15 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
     // 1. AttachConsole
     if let Some(hwnd) = find_console_window_for_pid(pid) {
         let mut wpid: u32 = 0;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut wpid)); }
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+        }
         if wpid != 0 {
-            tracing::info!(pid, terminal_pid = wpid, "resolve_terminal_pid: found via AttachConsole");
+            tracing::info!(
+                pid,
+                terminal_pid = wpid,
+                "resolve_terminal_pid: found via AttachConsole"
+            );
             return wpid;
         }
     }
@@ -517,9 +549,11 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
     }
 
     // 3. Strategy 3+4: parent chain → host → same-name siblings + CWD match
-    if let Some(proc_map) = snapshot_processes()
-        .map(|ps| ps.into_iter().map(|p| (p.pid, p)).collect::<HashMap<_, _>>())
-    {
+    if let Some(proc_map) = snapshot_processes().map(|ps| {
+        ps.into_iter()
+            .map(|p| (p.pid, p))
+            .collect::<HashMap<_, _>>()
+    }) {
         if let Some(host) = find_host_process(&proc_map, pid) {
             tracing::info!(pid, host_pid = host.pid, host_name = %host.name, "resolve_terminal_pid: found host");
 
@@ -544,9 +578,15 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
                     // Try AttachConsole on the host
                     if let Some(hwnd) = find_console_window_for_pid(host.pid) {
                         let mut wpid: u32 = 0;
-                        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut wpid)); }
+                        unsafe {
+                            GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+                        }
                         if wpid != 0 {
-                            tracing::info!(pid, window_pid = wpid, "resolve_terminal_pid: found via AttachConsole on host");
+                            tracing::info!(
+                                pid,
+                                window_pid = wpid,
+                                "resolve_terminal_pid: found via AttachConsole on host"
+                            );
                             return wpid;
                         }
                     }
@@ -560,12 +600,18 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
                         }
                         if !upper_windows.is_empty() {
                             let cwd = read_process_cwd(pid);
-                            if let Some((best, score)) = match_window_by_cwd(&upper_windows, cwd.as_deref()) {
+                            if let Some((best, score)) =
+                                match_window_by_cwd(&upper_windows, cwd.as_deref())
+                            {
                                 tracing::info!(pid, window_pid = best.pid, score, title = %best.title, "resolve_terminal_pid: upper host CWD match");
                                 return best.pid;
                             }
                             if let Some(w) = pick_best_window(&upper_windows) {
-                                tracing::info!(pid, window_pid = w.pid, "resolve_terminal_pid: upper host fallback");
+                                tracing::info!(
+                                    pid,
+                                    window_pid = w.pid,
+                                    "resolve_terminal_pid: upper host fallback"
+                                );
                                 return w.pid;
                             }
                         }
@@ -573,19 +619,31 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
                 }
                 tracing::warn!(pid, "resolve_terminal_pid: host has no visible windows");
             } else if all_windows.len() == 1 {
-                tracing::info!(pid, window_pid = all_windows[0].pid, "resolve_terminal_pid: single host window");
+                tracing::info!(
+                    pid,
+                    window_pid = all_windows[0].pid,
+                    "resolve_terminal_pid: single host window"
+                );
                 return all_windows[0].pid;
             } else {
                 // Strategy 4: CWD match
                 let cwd = read_process_cwd(pid);
-                tracing::info!(pid, ?cwd, "resolve_terminal_pid: multiple host windows, trying CWD match");
+                tracing::info!(
+                    pid,
+                    ?cwd,
+                    "resolve_terminal_pid: multiple host windows, trying CWD match"
+                );
                 if let Some((best, score)) = match_window_by_cwd(&all_windows, cwd.as_deref()) {
                     tracing::info!(pid, window_pid = best.pid, score, title = %best.title, "resolve_terminal_pid: CWD match");
                     return best.pid;
                 }
                 // Fallback
                 if let Some(w) = pick_best_window(&all_windows) {
-                    tracing::info!(pid, window_pid = w.pid, "resolve_terminal_pid: fallback best window");
+                    tracing::info!(
+                        pid,
+                        window_pid = w.pid,
+                        "resolve_terminal_pid: fallback best window"
+                    );
                     return w.pid;
                 }
             }
@@ -593,7 +651,10 @@ pub fn resolve_terminal_pid(pid: u32) -> u32 {
     }
 
     // 4. Fallback
-    tracing::warn!(pid, "resolve_terminal_pid: could not resolve, returning original");
+    tracing::warn!(
+        pid,
+        "resolve_terminal_pid: could not resolve, returning original"
+    );
     pid
 }
 
@@ -610,8 +671,7 @@ pub fn debug_resolve(pid: u32) -> String {
         Some(ps) => {
             let m: HashMap<u32, ProcessInfo> = ps.into_iter().map(|p| (p.pid, p)).collect();
             if let Some(p) = m.get(&pid) {
-                let _ = writeln!(report, "  Process: {}  parent_pid={}",
-                    p.name, p.parent_pid);
+                let _ = writeln!(report, "  Process: {}  parent_pid={}", p.name, p.parent_pid);
                 let exe = get_process_path(pid);
                 let _ = writeln!(report, "  ExePath: {:?}", exe);
             } else {
@@ -629,7 +689,9 @@ pub fn debug_resolve(pid: u32) -> String {
     let _ = writeln!(report, "--- Step 1: AttachConsole ---");
     if let Some(hwnd) = find_console_window_for_pid(pid) {
         let mut wpid: u32 = 0;
-        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut wpid)); }
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+        }
         let _ = writeln!(report, "  Found: hwnd={:?} pid={}", hwnd, wpid);
         let _ = writeln!(report, "  RESULT: {}", wpid);
         return report;
@@ -642,10 +704,17 @@ pub fn debug_resolve(pid: u32) -> String {
         let ws = enum_windows_for_pid(pid);
         if !ws.is_empty() {
             for w in &ws {
-                let _ = writeln!(report, "  Window: hwnd={:?} pid={} title='{}'",
-                    w.hwnd, w.pid, w.title);
+                let _ = writeln!(
+                    report,
+                    "  Window: hwnd={:?} pid={} title='{}'",
+                    w.hwnd, w.pid, w.title
+                );
             }
-            let _ = writeln!(report, "  RESULT: {} (original PID has visible windows)", pid);
+            let _ = writeln!(
+                report,
+                "  RESULT: {} (original PID has visible windows)",
+                pid
+            );
             return report;
         }
         let _ = writeln!(report, "  No visible windows for original PID");
@@ -662,9 +731,10 @@ pub fn debug_resolve(pid: u32) -> String {
         while visited.insert(current) && level < 20 {
             if let Some(p) = proc_map.get(&current) {
                 let tag = if is_host(&p.name) { " [HOST]" } else { "" };
-                let _ = writeln!(report, "  {} -> {} (pid={}){}",
-                    level, p.name, p.pid, tag);
-                if p.parent_pid == 0 || p.parent_pid == p.pid { break; }
+                let _ = writeln!(report, "  {} -> {} (pid={}){}", level, p.name, p.pid, tag);
+                if p.parent_pid == 0 || p.parent_pid == p.pid {
+                    break;
+                }
                 current = p.parent_pid;
                 level += 1;
             } else {
@@ -694,8 +764,11 @@ pub fn debug_resolve(pid: u32) -> String {
     for hpid in &all_host_pids {
         let ws = enum_windows_for_pid(*hpid);
         for w in &ws {
-            let _ = writeln!(report, "    hwnd={:?} pid={} title='{}'",
-                w.hwnd, w.pid, w.title);
+            let _ = writeln!(
+                report,
+                "    hwnd={:?} pid={} title='{}'",
+                w.hwnd, w.pid, w.title
+            );
         }
         all_windows.extend(ws);
     }
@@ -704,13 +777,20 @@ pub fn debug_resolve(pid: u32) -> String {
     if all_windows.is_empty() {
         let _ = writeln!(report, "--- Step 3b: Console host fallback ---");
         if is_console_host(&host.name) {
-            let _ = writeln!(report, "  Host is console host ({}), trying conhost...", host.name);
+            let _ = writeln!(
+                report,
+                "  Host is console host ({}), trying conhost...",
+                host.name
+            );
             if let Some(conhost_pid) = get_console_host_pid(host.pid) {
                 let _ = writeln!(report, "  conhost PID: {}", conhost_pid);
                 let conhost_windows = enum_windows_for_pid(conhost_pid);
                 for w in &conhost_windows {
-                    let _ = writeln!(report, "    hwnd={:?} pid={} title='{}'",
-                        w.hwnd, w.pid, w.title);
+                    let _ = writeln!(
+                        report,
+                        "    hwnd={:?} pid={} title='{}'",
+                        w.hwnd, w.pid, w.title
+                    );
                 }
                 if let Some(w) = pick_best_window(&conhost_windows) {
                     let _ = writeln!(report, "  RESULT: {} (via conhost)", w.pid);
@@ -719,7 +799,9 @@ pub fn debug_resolve(pid: u32) -> String {
             }
             if let Some(hwnd) = find_console_window_for_pid(host.pid) {
                 let mut wpid: u32 = 0;
-                unsafe { GetWindowThreadProcessId(hwnd, Some(&mut wpid)); }
+                unsafe {
+                    GetWindowThreadProcessId(hwnd, Some(&mut wpid));
+                }
                 let _ = writeln!(report, "  RESULT: {} (via AttachConsole on host)", wpid);
                 return report;
             }
@@ -731,8 +813,11 @@ pub fn debug_resolve(pid: u32) -> String {
                 for upid in &upper_pids {
                     let ws = enum_windows_for_pid(*upid);
                     for w in &ws {
-                        let _ = writeln!(report, "    hwnd={:?} pid={} title='{}'",
-                            w.hwnd, w.pid, w.title);
+                        let _ = writeln!(
+                            report,
+                            "    hwnd={:?} pid={} title='{}'",
+                            w.hwnd, w.pid, w.title
+                        );
                     }
                     all_windows.extend(ws);
                 }
@@ -747,7 +832,11 @@ pub fn debug_resolve(pid: u32) -> String {
 
     // Single window
     if all_windows.len() == 1 {
-        let _ = writeln!(report, "  RESULT: {} (single host window)", all_windows[0].pid);
+        let _ = writeln!(
+            report,
+            "  RESULT: {} (single host window)",
+            all_windows[0].pid
+        );
         return report;
     }
 
@@ -757,8 +846,11 @@ pub fn debug_resolve(pid: u32) -> String {
     let _ = writeln!(report, "  CWD: {:?}", cwd);
 
     if let Some((best, score)) = match_window_by_cwd(&all_windows, cwd.as_deref()) {
-        let _ = writeln!(report, "  Best match: pid={} title='{}' score={}",
-            best.pid, best.title, score);
+        let _ = writeln!(
+            report,
+            "  Best match: pid={} title='{}' score={}",
+            best.pid, best.title, score
+        );
         let _ = writeln!(report, "  RESULT: {} (CWD match)", best.pid);
         return report;
     }
@@ -766,8 +858,11 @@ pub fn debug_resolve(pid: u32) -> String {
     // Fallback
     let w = pick_best_window(&all_windows);
     let _ = writeln!(report, "  Fallback: {:?}", w.map(|w| (w.pid, &w.title)));
-    let _ = writeln!(report, "  RESULT: {} (fallback best window)",
-        w.map_or(pid, |w| w.pid));
+    let _ = writeln!(
+        report,
+        "  RESULT: {} (fallback best window)",
+        w.map_or(pid, |w| w.pid)
+    );
     report
 }
 
@@ -788,7 +883,11 @@ fn focus_windows(pid: u32) {
         return;
     };
 
-    tracing::info!(pid, ?hwnd, "focus_windows: found window, calling SetForegroundWindow");
+    tracing::info!(
+        pid,
+        ?hwnd,
+        "focus_windows: found window, calling SetForegroundWindow"
+    );
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
         let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -898,9 +997,11 @@ pub fn diagnose_focus(pid: u32) -> FocusDiagnostic {
     }
 
     // Walk parent chain via snapshot
-    if let Some(proc_map) = snapshot_processes()
-        .map(|ps| ps.into_iter().map(|p| (p.pid, p)).collect::<HashMap<_, _>>())
-    {
+    if let Some(proc_map) = snapshot_processes().map(|ps| {
+        ps.into_iter()
+            .map(|p| (p.pid, p))
+            .collect::<HashMap<_, _>>()
+    }) {
         // Record parent chain
         let mut current = pid;
         let mut visited = std::collections::HashSet::new();

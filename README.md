@@ -62,7 +62,7 @@ Periodically GET/POST an endpoint and parse JSON notifications from the response
 
 ### CLI Hook
 
-Injects hooks into CLI AI assistants (Claude Code, Codex, OpenCode, Gemini CLI, Kiro, CodeBuddy, Qoder, Kimi Code) so their events become notifications. Configure under **Settings → CLI Hook**: enable hook injection, set the webhook port, then install hooks per tool (or batch via "Install All Enabled").
+Injects hooks into CLI AI assistants, WorkBuddy desktop and Google Antigravity (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Kiro, CodeBuddy, WorkBuddy, Qoder, Kimi Code, DeepSeek Harness) so their events become notifications. Under **Settings → CLI Hook**, use **CLI Connections** to install hooks per tool or via **Install Selected**, and **CLI Alerts** to configure notification behavior.
 
 | Alert | Trigger |
 |-------|---------|

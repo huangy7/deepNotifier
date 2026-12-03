@@ -1,5 +1,6 @@
 use crate::notifier::dispatcher::{NotificationEvent, NotificationSource, Severity};
 use chrono::Local;
+use dn_core::TodoEvent;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -80,42 +81,153 @@ pub fn parse_custom_event(
     severity_str: &str,
 ) -> NotificationEvent {
     // Detect CLI hook events by payload fields (cli_id + event_type)
-    let cli_id = payload.get("cli_id").and_then(|v| v.as_str()).map(String::from);
-    let hook_event = payload.get("event_type").and_then(|v| v.as_str()).map(String::from);
-    let pid = payload.get("pid").and_then(|v| v.as_u64()).map(|n| n as u32);
+    let cli_id = payload
+        .get("cli_id")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let hook_event = payload
+        .get("event_type")
+        .and_then(|v| v.as_str())
+        .map(String::from);
+    let pid = payload
+        .get("pid")
+        .and_then(|v| v.as_u64())
+        .map(|n| n as u32);
 
     let (source, event_type) = match (cli_id, hook_event) {
         (Some(name), Some(ev)) => (NotificationSource::Hook { cli_name: name }, ev),
         _ => (NotificationSource::Custom, "custom.webhook".into()),
     };
 
+    let todo_text = payload
+        .get("text")
+        .and_then(|v| v.as_str())
+        .map(String::from);
     let raw_title = extract_by_path(payload, title_path)
-        .or_else(|| payload.get("title").and_then(|v| v.as_str()).map(String::from))
+        .or_else(|| {
+            payload
+                .get("title")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        })
+        .or_else(|| todo_text.clone())
         .unwrap_or_else(|| "(no title)".into());
 
     let raw_body = extract_by_path(payload, body_path)
-        .or_else(|| payload.get("body").and_then(|v| v.as_str()).map(String::from))
+        .or_else(|| {
+            payload
+                .get("body")
+                .and_then(|v| v.as_str())
+                .map(String::from)
+        })
+        .or_else(|| todo_text.clone())
         .unwrap_or_else(|| "(no body)".into());
 
     let (title, body) = match &source {
         NotificationSource::Hook { .. } => {
             (clean_json_body(&raw_title), clean_json_body(&raw_body))
         }
-        _ => (raw_title, raw_body),
+        _ => (raw_title.clone(), raw_body),
     };
 
     let severity = parse_severity(severity_str);
+    let is_todo = payload.get("type").and_then(|v| v.as_str()) == Some("todo")
+        || payload.get("event_type").and_then(|v| v.as_str()) == Some("todo");
+    let todo = is_todo.then(|| TodoEvent {
+        id: payload
+            .get("todo_id")
+            .or_else(|| payload.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        text: todo_text.unwrap_or_else(|| raw_title.clone()),
+        due_date: payload
+            .get("due_date")
+            .or_else(|| payload.get("due_at"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string(),
+        completed: payload.get("completed").and_then(|v| v.as_bool()),
+    });
+
+    let raw_payload = match &source {
+        NotificationSource::Hook { .. } => None,
+        _ => Some(payload.clone()),
+    };
 
     NotificationEvent {
         id: Uuid::new_v4().to_string(),
         source,
-        event_type,
+        event_type: if todo.is_some() {
+            "todo".into()
+        } else {
+            event_type
+        },
         title,
         body,
         severity,
         timestamp: Local::now(),
-        raw_payload: Some(payload.clone()),
+        raw_payload,
         url: None,
         pid,
+        todo,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_todo_webhook_without_losing_notification_fields() {
+        let event = parse_custom_event(
+            &serde_json::json!({
+                "type": "todo",
+                "id": "todo-123",
+                "title": "Release",
+                "body": "Verify the installer",
+                "due_date": "2026-08-01"
+            }),
+            "title",
+            "body",
+            "Info",
+        );
+        assert_eq!(event.event_type, "todo");
+        assert_eq!(event.title, "Release");
+        assert_eq!(event.body, "Verify the installer");
+        let todo = event.todo.unwrap();
+        assert_eq!(todo.id, "todo-123");
+        assert_eq!(todo.text, "Release");
+        assert_eq!(todo.due_date, "2026-08-01");
+        assert_eq!(todo.completed, None);
+    }
+
+    #[test]
+    fn cli_hook_does_not_retain_raw_payload() {
+        let event = parse_custom_event(
+            &serde_json::json!({
+                "cli_id": "kimi",
+                "event_type": "stop",
+                "title": "Kimi Code",
+                "body": "Done",
+                "prompt": [{ "type": "image", "source": { "data": "a".repeat(2000) } }]
+            }),
+            "title",
+            "body",
+            "Info",
+        );
+        assert!(event.raw_payload.is_none());
+    }
+
+    #[test]
+    fn ordinary_webhook_has_no_todo_payload() {
+        let event = parse_custom_event(
+            &serde_json::json!({"title":"Deploy","body":"Done"}),
+            "title",
+            "body",
+            "Info",
+        );
+        assert!(event.todo.is_none());
+        assert_eq!(event.event_type, "custom.webhook");
     }
 }

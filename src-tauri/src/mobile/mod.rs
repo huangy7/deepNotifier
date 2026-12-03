@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local};
 use dn_core::{
-    ClientMessage, EventsResponse, NotificationEvent, Platform, RegisterDeviceRequest,
-    RegisterDeviceResponse, ServerMessage, UpdatePushTokenRequest,
+    AuthTokenResponse, ClientMessage, EventsResponse, NotificationEvent, Platform,
+    RegisterDeviceRequest, RegisterDeviceResponse, ServerAuthMethod, ServerMessage,
+    UpdatePushTokenRequest,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -51,6 +52,8 @@ pub struct ServerStatus {
     pub state: ConnState,
     pub server_url: String,
     pub device_id: String,
+    pub username: String,
+    pub display_name: String,
     pub last_error: Option<String>,
 }
 
@@ -90,6 +93,8 @@ impl MobileConn {
                 state: ConnState::Offline,
                 server_url: cfg.server_url.clone(),
                 device_id: cfg.device_id.clone(),
+                username: cfg.username.clone(),
+                display_name: cfg.display_name.clone(),
                 last_error: None,
             })),
             stop_tx: Arc::new(Mutex::new(None)),
@@ -153,6 +158,9 @@ fn ws_url(server_url: &str, ws_token: &str) -> Result<String, String> {
     } else {
         http.replacen("http://", "ws://", 1)
     };
+    if ws_token.is_empty() {
+        return Ok(format!("{ws}{WS_PATH}"));
+    }
     let token: String = url::form_urlencoded::byte_serialize(ws_token.as_bytes()).collect();
     Ok(format!("{ws}{WS_PATH}?token={token}"))
 }
@@ -194,24 +202,41 @@ async fn ensure_registered(conn: &MobileConn) -> Result<(), String> {
         .await
         .map_err(|e| format!("device registration request failed: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("device registration rejected: HTTP {}", resp.status()));
+        return Err(format!(
+            "device registration rejected: HTTP {}",
+            resp.status()
+        ));
     }
     let body: RegisterDeviceResponse = resp
         .json()
         .await
         .map_err(|e| format!("bad registration response: {e}"))?;
+    let RegisterDeviceResponse {
+        device_id,
+        ws_token,
+        user,
+    } = body;
+    let username = user
+        .as_ref()
+        .map(|user| user.username.clone())
+        .unwrap_or_default();
+    let display_name = user.and_then(|user| user.display_name).unwrap_or_default();
     {
         let mut cfg = conn.state.config.write().await;
         // Another caller may have registered while we waited on the network.
         if !cfg.server.device_id.is_empty() {
             return Ok(());
         }
-        cfg.server.device_id = body.device_id.clone();
-        cfg.server.ws_token = body.ws_token;
+        cfg.server.device_id = device_id.clone();
+        cfg.server.ws_token = ws_token;
+        cfg.server.username = username.clone();
+        cfg.server.display_name = display_name.clone();
         persistence::save(&conn.state.config_dir, &cfg);
     }
     let mut status = conn.status.write().await;
-    status.device_id = body.device_id;
+    status.device_id = device_id;
+    status.username = username;
+    status.display_name = display_name;
     drop(status);
     tracing::info!("registered device with alert server");
     Ok(())
@@ -233,14 +258,20 @@ pub async fn upload_push_token(app: tauri::AppHandle, token: String) -> Result<(
     let base = http_base(&cfg.server_url)?;
     let resp = conn
         .client
-        .post(format!("{base}/api/v1/devices/{}/push-token", cfg.device_id))
+        .post(format!(
+            "{base}/api/v1/devices/{}/push-token",
+            cfg.device_id
+        ))
         .bearer_auth(&cfg.api_token)
         .json(&UpdatePushTokenRequest { push_token: token })
         .send()
         .await
         .map_err(|e| format!("push-token upload failed: {e}"))?;
     if !resp.status().is_success() {
-        return Err(format!("push-token upload rejected: HTTP {}", resp.status()));
+        return Err(format!(
+            "push-token upload rejected: HTTP {}",
+            resp.status()
+        ));
     }
     Ok(())
 }
@@ -274,12 +305,34 @@ async fn ingest(conn: &MobileConn, event: NotificationEvent) {
             *ts = Some(event.timestamp);
         }
     }
+    crate::todo::ingest::ingest_notification(&conn.app, &conn.state, &event, "websocket").await;
     let _ = conn.app.emit("notification", &event);
 
     if *conn.state.dnd_active.read().await {
         tracing::info!("DND active, suppressing OS notification: {}", event.title);
         return;
     }
+    #[cfg(target_os = "android")]
+    {
+        let (enabled, engine, volume) = {
+            let cfg = conn.state.config.read().await;
+            (
+                cfg.notification.tts_enabled,
+                cfg.notification.tts_engine.clone(),
+                cfg.notification.sound_volume,
+            )
+        };
+        if enabled {
+            crate::notifier::tts::speak(
+                &event.title,
+                &event.body,
+                engine,
+                &conn.state.config_dir,
+                volume,
+            );
+        }
+    }
+
     let mut builder = conn
         .app
         .notification()
@@ -327,6 +380,33 @@ async fn backfill(conn: &MobileConn) -> Result<(), String> {
         ingest(conn, event).await;
     }
     Ok(())
+}
+
+async fn discover_auth_method(server_url: &str) -> Result<ServerAuthMethod, String> {
+    let url = ws_url(server_url, "")?;
+    tracing::info!("discovering alert server authentication: {server_url}{WS_PATH}");
+    let (stream, _response) = tokio::time::timeout(
+        Duration::from_secs(CONNECT_TIMEOUT_SECS),
+        connect_async(&url),
+    )
+    .await
+    .map_err(|_| "ws authentication discovery timed out".to_string())?
+    .map_err(|e| format!("ws authentication discovery failed: {e}"))?;
+    let (_write, mut read) = stream.split();
+    let msg = tokio::time::timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS), read.next())
+        .await
+        .map_err(|_| "server did not advertise its authentication method in time".to_string())?
+        .ok_or_else(|| "server closed before advertising authentication".to_string())?
+        .map_err(|e| format!("ws authentication discovery failed: {e}"))?;
+    let text = msg
+        .to_text()
+        .map_err(|_| "server authentication advertisement was not text".to_string())?;
+    match serde_json::from_str::<ServerMessage>(text)
+        .map_err(|e| format!("bad authentication advertisement: {e}"))?
+    {
+        ServerMessage::AuthRequired { method, .. } => Ok(method),
+        _ => Err("server did not send auth_required before authentication".into()),
+    }
 }
 
 async fn run_connection(conn: MobileConn, mut stop: tokio::sync::oneshot::Receiver<()>) {
@@ -414,6 +494,11 @@ async fn connect_once(
                 let parsed: ServerMessage =
                     serde_json::from_str(&text).map_err(|e| format!("bad server message: {e}"))?;
                 match parsed {
+                    ServerMessage::AuthRequired { .. } => {
+                        return Err(
+                            "server requested authentication on a registered connection".into()
+                        );
+                    }
                     ServerMessage::Hello {
                         missed_events,
                         server_time,
@@ -429,7 +514,10 @@ async fn connect_once(
                     ServerMessage::Notification { event, .. } => {
                         let id = event.id.clone();
                         ingest(conn, event).await;
-                        let ack = ClientMessage::Ack { v: 1, ids: vec![id] };
+                        let ack = ClientMessage::Ack {
+                            v: 1,
+                            ids: vec![id],
+                        };
                         let _ = write
                             .send(tokio_tungstenite::tungstenite::Message::Text(
                                 serde_json::to_string(&ack).unwrap_or_default().into(),
@@ -461,7 +549,10 @@ async fn connect(conn: &MobileConn) {
     // Nothing to do until the user has configured a server.
     {
         let cfg = conn.state.config.read().await;
-        if cfg.server.server_url.is_empty() {
+        if cfg.server.server_url.is_empty()
+            || cfg.server.device_id.is_empty()
+            || cfg.server.ws_token.is_empty()
+        {
             set_status(conn, ConnState::Offline, None).await;
             return;
         }
@@ -504,6 +595,36 @@ pub fn on_resumed(app: &tauri::AppHandle) {
     });
 }
 
+async fn exchange_basic_credentials(
+    conn: &MobileConn,
+    server_url: &str,
+    username: String,
+    password: String,
+) -> Result<String, String> {
+    if username.trim().is_empty() || password.is_empty() {
+        return Err("username and password are required".into());
+    }
+    let base = http_base(server_url)?;
+    let resp = conn
+        .client
+        .post(format!("{base}/api/v1/auth/token"))
+        .basic_auth(username, Some(password))
+        .send()
+        .await
+        .map_err(|e| format!("authentication request failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("authentication rejected: HTTP {}", resp.status()));
+    }
+    let body: AuthTokenResponse = resp
+        .json()
+        .await
+        .map_err(|e| format!("bad authentication response: {e}"))?;
+    if body.api_token.trim().is_empty() {
+        return Err("authentication response contained an empty api_token".into());
+    }
+    Ok(body.api_token)
+}
+
 // --- Tauri commands ---
 
 #[tauri::command]
@@ -515,32 +636,99 @@ pub async fn mobile_server_status(app: tauri::AppHandle) -> Result<ServerStatus,
 pub async fn mobile_server_register(
     app: tauri::AppHandle,
     server_url: String,
+    auth_method: ServerAuthMethod,
     api_token: String,
+    username: String,
+    password: String,
 ) -> Result<(), String> {
     let conn = get_conn(&app)?;
+    let server_url = server_url.trim_end_matches('/').to_string();
+    http_base(&server_url)?;
+    let api_token = match auth_method {
+        ServerAuthMethod::Token => {
+            if api_token.trim().is_empty() {
+                return Err("api_token is required".into());
+            }
+            api_token
+        }
+        ServerAuthMethod::Basic => {
+            exchange_basic_credentials(&conn, &server_url, username, password).await?
+        }
+    };
     {
         let mut cfg = conn.state.config.write().await;
-        cfg.server.server_url = server_url.trim_end_matches('/').to_string();
+        cfg.server.server_url = server_url.clone();
         cfg.server.api_token = api_token;
+        cfg.server.auth_method = auth_method;
         // New credentials invalidate any previous registration.
         cfg.server.device_id.clear();
         cfg.server.ws_token.clear();
+        cfg.server.username.clear();
+        cfg.server.display_name.clear();
         persistence::save(&conn.state.config_dir, &cfg);
     }
     {
         let mut status = conn.status.write().await;
-        status.server_url = server_url.trim_end_matches('/').to_string();
+        status.server_url = server_url;
         status.device_id.clear();
+        status.username.clear();
+        status.display_name.clear();
     }
     // Register immediately so status reflects the device id.
     ensure_registered(&conn).await
 }
 
 #[tauri::command]
-pub async fn mobile_server_connect(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn mobile_server_connect(
+    app: tauri::AppHandle,
+    server_url: Option<String>,
+) -> Result<Option<ServerAuthMethod>, String> {
     let c = get_conn(&app)?;
-    connect(&c).await;
-    Ok(())
+    if let Some(server_url) = server_url {
+        let server_url = server_url.trim_end_matches('/').to_string();
+        http_base(&server_url)?;
+        disconnect(&c).await;
+        let mut cfg = c.state.config.write().await;
+        let server_changed = cfg.server.server_url != server_url;
+        if server_changed {
+            cfg.server.device_id.clear();
+            cfg.server.ws_token.clear();
+            cfg.server.username.clear();
+            cfg.server.display_name.clear();
+        }
+        cfg.server.server_url = server_url.clone();
+        persistence::save(&c.state.config_dir, &cfg);
+        drop(cfg);
+        let mut status = c.status.write().await;
+        status.server_url = server_url;
+        if server_changed {
+            status.device_id.clear();
+            status.username.clear();
+            status.display_name.clear();
+        }
+        drop(status);
+    }
+    let registered = {
+        let cfg = c.state.config.read().await;
+        !cfg.server.device_id.is_empty() && !cfg.server.ws_token.is_empty()
+    };
+    if registered {
+        connect(&c).await;
+        return Ok(None);
+    }
+
+    let server_url = c.state.config.read().await.server.server_url.clone();
+    set_status(&c, ConnState::Connecting, None).await;
+    match discover_auth_method(&server_url).await {
+        Ok(method) => {
+            set_status(&c, ConnState::Offline, None).await;
+            Ok(Some(method))
+        }
+        Err(e) => {
+            set_status(&c, ConnState::Offline, Some(e.clone())).await;
+            Err(e)
+        }
+    }
 }
 
 #[tauri::command]
@@ -565,6 +753,8 @@ pub async fn mobile_server_unregister(app: tauri::AppHandle) -> Result<(), Strin
         cfg.server.device_id.clear();
         cfg.server.ws_token.clear();
         cfg.server.push_token.clear();
+        cfg.server.username.clear();
+        cfg.server.display_name.clear();
         persistence::save(&conn.state.config_dir, &cfg);
         triple
     };
@@ -583,14 +773,15 @@ pub async fn mobile_server_unregister(app: tauri::AppHandle) -> Result<(), Strin
             }
         }
     }
-    conn.status.write().await.device_id.clear();
+    let mut status = conn.status.write().await;
+    status.device_id.clear();
+    status.username.clear();
+    status.display_name.clear();
+    drop(status);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn mobile_push_token_update(
-    app: tauri::AppHandle,
-    token: String,
-) -> Result<(), String> {
+pub async fn mobile_push_token_update(app: tauri::AppHandle, token: String) -> Result<(), String> {
     upload_push_token(app, token).await
 }

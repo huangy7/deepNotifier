@@ -69,7 +69,9 @@ impl Queue {
     fn fill_empty_tracks(&mut self) -> bool {
         let mut changed = false;
         // Split the borrow so tracks and pending can be mutated together.
-        let Queue { tracks, pending, .. } = self;
+        let Queue {
+            tracks, pending, ..
+        } = self;
         for track in tracks.iter_mut() {
             if track.is_none() {
                 if let Some((text, severity)) = pending.pop_front() {
@@ -201,10 +203,31 @@ pub fn enqueue(
     ensure_scheduler(app_handle);
 }
 
-/// Preview entry point shared with the notification dispatcher path: the
-/// preview text is enqueued like any Info notification.
+/// Show entry point shared with the notification dispatcher path: the text is
+/// enqueued like any Info notification.
 pub fn show(app_handle: &tauri::AppHandle, text: &str, marquee_cfg: &MarqueeConfig) {
     enqueue(app_handle, text, Severity::Info, marquee_cfg);
+}
+
+/// Replace the settings preview instead of queuing every intermediate value
+/// while the user types a custom caption.
+pub fn preview(app_handle: &tauri::AppHandle, text: &str, marquee_cfg: &MarqueeConfig) {
+    let snapshot = {
+        let mut q = queue_lock().lock().unwrap();
+        q.pending.clear();
+        q.config = marquee_cfg.clone();
+        q.set_track_count(marquee_cfg.track_count());
+        for track in q.tracks.iter_mut() {
+            *track = Some(TrackSlot {
+                text: text.to_string(),
+                severity: Severity::Info,
+                entered_at: Instant::now(),
+            });
+        }
+        q.snapshot()
+    };
+    broadcast(app_handle, &snapshot);
+    ensure_scheduler(app_handle);
 }
 
 /// Live-apply a new config to whatever is currently on screen (settings
@@ -259,20 +282,20 @@ fn ensure_scheduler(app_handle: &tauri::AppHandle) {
                 let now = Instant::now();
                 let mut changed = false;
                 // Split the borrow so tracks and pending can be mutated together.
-                let Queue { tracks, pending, .. } = &mut *q;
+                let Queue {
+                    tracks, pending, ..
+                } = &mut *q;
                 for track in tracks.iter_mut() {
                     let expired = match track {
                         Some(slot) => now.duration_since(slot.entered_at) >= dwell,
                         None => true,
                     };
                     if expired {
-                        let next = pending
-                            .pop_front()
-                            .map(|(text, severity)| TrackSlot {
-                                text,
-                                severity,
-                                entered_at: now,
-                            });
+                        let next = pending.pop_front().map(|(text, severity)| TrackSlot {
+                            text,
+                            severity,
+                            entered_at: now,
+                        });
                         if next.as_ref().map(|s| &s.text) != track.as_ref().map(|s| &s.text) {
                             changed = true;
                         }
@@ -385,7 +408,11 @@ pub(crate) fn window_monitor_pairs(
 /// settled, and Windows ties break toward the *primary* display, so the
 /// window would get parked under the wrong monitor and adopt the wrong DPI
 /// context (which then corrupts every size/position conversion at show time).
-fn park_window_on(window: &tauri::WebviewWindow, origin: &PhysicalPosition<i32>, size: &PhysicalSize<u32>) {
+fn park_window_on(
+    window: &tauri::WebviewWindow,
+    origin: &PhysicalPosition<i32>,
+    size: &PhysicalSize<u32>,
+) {
     let win_w = window.outer_size().map(|s| s.width).unwrap_or(0) as i32;
     let x = origin.x + (size.width as i32 - win_w) / 2;
     let y = origin.y + size.height as i32 + 200;
@@ -450,7 +477,10 @@ pub(crate) fn force_geometry(window: &tauri::WebviewWindow, x: i32, y: i32, w: u
             let side = (outer.width as i32 - inner.width as i32).max(0) / 2;
             let (tx, ty) = (x - side, y);
             let (ex, ey) = (tx - p.x, ty - p.y);
-            let (ew, eh) = (w as i32 - inner.width as i32, h as i32 - inner.height as i32);
+            let (ew, eh) = (
+                w as i32 - inner.width as i32,
+                h as i32 - inner.height as i32,
+            );
             if ex == 0 && ey == 0 && ew == 0 && eh == 0 {
                 return; // measured exactly on target
             }
@@ -462,7 +492,15 @@ pub(crate) fn force_geometry(window: &tauri::WebviewWindow, x: i32, y: i32, w: u
                 tracing::warn!(
                     "Marquee '{}' geometry off: got pos ({}, {}) inner {}x{}, \
                      want client at ({}, {}) {}x{}",
-                    win.label(), p.x, p.y, inner.width, inner.height, x, y, w, h
+                    win.label(),
+                    p.x,
+                    p.y,
+                    inner.width,
+                    inner.height,
+                    x,
+                    y,
+                    w,
+                    h
                 );
             }
         }
@@ -497,7 +535,6 @@ fn place_on_monitor(
     // displays; always force the exact client geometry (DPI-context safe).
     force_geometry(window, origin.x, y, screen.width, bar_h as u32);
 }
-
 
 #[cfg(test)]
 mod tests {

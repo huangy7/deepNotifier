@@ -18,11 +18,23 @@ pub struct ToastSnapshot {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ToastAction {
+    CliHook {
+        cli_ids: Vec<String>,
+        install_label: String,
+        later_label: String,
+        never_label: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct ToastItemView {
     pub id: u64,
     pub title: String,
     pub body: String,
     pub severity: Severity,
+    pub action: Option<ToastAction>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +45,7 @@ struct ToastItem {
     severity: Severity,
     /// Terminal PID to focus when the card body is clicked.
     pid: Option<u32>,
+    action: Option<ToastAction>,
     /// Auto-dismiss after this long; None = sticky (manual close only).
     dwell: Option<Duration>,
     entered_at: Instant,
@@ -45,6 +58,7 @@ impl ToastItem {
             title: self.title.clone(),
             body: self.body.clone(),
             severity: self.severity.clone(),
+            action: self.action.clone(),
         }
     }
 }
@@ -97,6 +111,7 @@ impl ToastDurations {
 /// backend sizes the window from these numbers.
 pub const WIDTH_LOGICAL: f64 = 380.0;
 pub const CARD_H_LOGICAL: f64 = 92.0;
+pub const ACTION_CARD_H_LOGICAL: f64 = 132.0;
 pub const GAP_LOGICAL: f64 = 8.0;
 /// Transparent padding inside the window on every side. Only needs to keep
 /// the card's rounded corners clear of the window edge (Windows rounds
@@ -196,6 +211,18 @@ impl Queue {
         pid: Option<u32>,
         dwell: Option<Duration>,
     ) {
+        self.enqueue_item_with_action(title, body, severity, pid, dwell, None);
+    }
+
+    fn enqueue_item_with_action(
+        &mut self,
+        title: String,
+        body: String,
+        severity: Severity,
+        pid: Option<u32>,
+        dwell: Option<Duration>,
+        action: Option<ToastAction>,
+    ) {
         self.next_id += 1;
         let item = ToastItem {
             id: self.next_id,
@@ -203,6 +230,7 @@ impl Queue {
             body,
             severity,
             pid,
+            action,
             dwell,
             entered_at: Instant::now(),
         };
@@ -223,15 +251,13 @@ impl Queue {
     }
 
     /// Remove a toast by id (visible or pending), refilling visible slots.
-    /// Returns the removed item's focus PID, if any.
-    fn dismiss_item(&mut self, id: u64) -> Option<Option<u32>> {
+    fn dismiss_item(&mut self, id: u64) -> Option<ToastItem> {
         if let Some(pos) = self.visible.iter().position(|t| t.id == id) {
             let item = self.visible.remove(pos).expect("position checked");
             self.fill_visible();
-            Some(item.pid)
+            Some(item)
         } else if let Some(pos) = self.pending.iter().position(|t| t.id == id) {
-            let item = self.pending.remove(pos).expect("position checked");
-            Some(item.pid)
+            self.pending.remove(pos)
         } else {
             None
         }
@@ -253,7 +279,10 @@ impl Queue {
             Some(d) => now.duration_since(t.entered_at) < d,
         });
         let mut changed = before.len() != self.visible.len()
-            || before.iter().zip(self.visible.iter()).any(|(a, b)| *a != b.id);
+            || before
+                .iter()
+                .zip(self.visible.iter())
+                .any(|(a, b)| *a != b.id);
         changed |= self.fill_visible();
         changed
     }
@@ -295,7 +324,7 @@ fn broadcast(app_handle: &tauri::AppHandle, snapshot: &ToastSnapshot) {
     };
     let count = snapshot.toasts.len();
     if count > 0 {
-        place_bottom_right(&window, count);
+        place_bottom_right(&window, &snapshot.toasts);
         let _ = window.show();
     }
     let _ = window.emit("toast-state", snapshot);
@@ -318,7 +347,13 @@ pub fn enqueue(
         let mut q = queue_lock().lock().unwrap();
         q.opacity = opacity;
         let dwell = durations.for_severity(&severity);
-        q.enqueue_item(title.to_string(), body.to_string(), severity.clone(), pid, dwell);
+        q.enqueue_item(
+            title.to_string(),
+            body.to_string(),
+            severity.clone(),
+            pid,
+            dwell,
+        );
         tracing::info!(
             "Toast enqueue [{:?}]: '{}', visible={}, pending={}",
             severity,
@@ -332,7 +367,42 @@ pub fn enqueue(
     ensure_scheduler(app_handle);
 }
 
-fn dismiss_and_broadcast(app_handle: &tauri::AppHandle, id: u64) -> Option<Option<u32>> {
+pub fn enqueue_cli_hook(
+    app_handle: &tauri::AppHandle,
+    title: &str,
+    body: &str,
+    cli_ids: Vec<String>,
+    opacity: f32,
+    language: &str,
+) {
+    let (install_label, later_label, never_label) = if language == "zh" {
+        ("安装 Hook", "稍后", "不再提醒")
+    } else {
+        ("Install Hook", "Later", "Don't remind")
+    };
+    let snapshot = {
+        let mut q = queue_lock().lock().unwrap();
+        q.opacity = opacity;
+        q.enqueue_item_with_action(
+            title.to_string(),
+            body.to_string(),
+            Severity::Info,
+            None,
+            None,
+            Some(ToastAction::CliHook {
+                cli_ids,
+                install_label: install_label.into(),
+                later_label: later_label.into(),
+                never_label: never_label.into(),
+            }),
+        );
+        q.snapshot()
+    };
+    broadcast(app_handle, &snapshot);
+    ensure_scheduler(app_handle);
+}
+
+fn dismiss_and_broadcast(app_handle: &tauri::AppHandle, id: u64) -> Option<ToastItem> {
     let (removed, snapshot) = {
         let mut q = queue_lock().lock().unwrap();
         let removed = q.dismiss_item(id);
@@ -349,11 +419,16 @@ pub fn toast_dismiss(app_handle: tauri::AppHandle, id: u64) {
     dismiss_and_broadcast(&app_handle, id);
 }
 
-/// Card body clicked: focus the source terminal window, then dismiss.
+/// Card body clicked: focus the source terminal or open the requested settings page.
 #[tauri::command]
 pub fn toast_activate(app_handle: tauri::AppHandle, id: u64) {
-    if let Some(Some(pid)) = dismiss_and_broadcast(&app_handle, id) {
-        crate::notifier::window_focus::bring_pid_to_front(pid);
+    if let Some(item) = dismiss_and_broadcast(&app_handle, id) {
+        if let Some(pid) = item.pid {
+            crate::notifier::window_focus::bring_pid_to_front(pid);
+        }
+        if let Some(ToastAction::CliHook { cli_ids, .. }) = item.action {
+            crate::hook::discovery::open_settings(&app_handle, cli_ids);
+        }
     }
 }
 
@@ -478,7 +553,7 @@ fn primary_work_area() -> Option<(i32, i32, i32, i32)> {
 /// `count` cards. Physical pixels, DPI aware — reuses the marquee's
 /// force_geometry, which already compensates mixed-DPI scale mismatches and
 /// the invisible resize borders of undecorated windows.
-fn place_bottom_right(window: &tauri::WebviewWindow, count: usize) {
+fn place_bottom_right(window: &tauri::WebviewWindow, toasts: &[ToastItemView]) {
     let mon = window
         .primary_monitor()
         .ok()
@@ -490,11 +565,18 @@ fn place_bottom_right(window: &tauri::WebviewWindow, count: usize) {
     };
     let scale = mon.scale_factor();
     let w = ((WIDTH_LOGICAL + 2.0 * PAD_LOGICAL) * scale).round() as i32;
-    let h = ((CARD_H_LOGICAL * count as f64
-        + GAP_LOGICAL * (count - 1) as f64
-        + 2.0 * PAD_LOGICAL)
-        * scale)
-        .round() as i32;
+    let cards_height = toasts
+        .iter()
+        .map(|toast| {
+            if toast.action.is_some() {
+                ACTION_CARD_H_LOGICAL
+            } else {
+                CARD_H_LOGICAL
+            }
+        })
+        .sum::<f64>();
+    let h = (cards_height + GAP_LOGICAL * (toasts.len() - 1) as f64 + 2.0 * PAD_LOGICAL) * scale;
+    let h = h.round() as i32;
     let margin = (MARGIN_LOGICAL * scale).round() as i32;
     let pad = (PAD_LOGICAL * scale).round() as i32;
     // Bottom-right of the work area (taskbar excluded) when available,
@@ -557,7 +639,7 @@ mod tests {
         enqueue_n(&mut q, MAX_VISIBLE + 1);
         let id = q.visible[1].id;
         let removed = q.dismiss_item(id);
-        assert_eq!(removed, Some(None)); // pid was None
+        assert_eq!(removed.map(|item| item.pid), Some(None)); // pid was None
         assert_eq!(visible_titles(&q), vec!["t0", "t2", "t3", "t4"]);
         assert!(q.pending.is_empty());
     }
@@ -575,7 +657,7 @@ mod tests {
     fn dismiss_unknown_id_is_noop() {
         let mut q = Queue::default();
         enqueue_n(&mut q, 1);
-        assert_eq!(q.dismiss_item(9999), None);
+        assert!(q.dismiss_item(9999).is_none());
         assert_eq!(q.visible.len(), 1);
     }
 
@@ -583,7 +665,13 @@ mod tests {
     fn expire_drops_old_timed_keeps_sticky() {
         let mut q = Queue::default();
         q.enqueue_item("old".into(), String::new(), Severity::Info, None, TEN_S);
-        q.enqueue_item("sticky".into(), String::new(), Severity::Critical, None, None);
+        q.enqueue_item(
+            "sticky".into(),
+            String::new(),
+            Severity::Critical,
+            None,
+            None,
+        );
         // Age the timed toast past its dwell time.
         q.visible[0].entered_at = Instant::now() - Duration::from_secs(11);
         let now = Instant::now();
@@ -597,8 +685,14 @@ mod tests {
     #[test]
     fn severity_durations_map_correctly() {
         let d = ToastDurations::from_secs(5, 15, 0);
-        assert_eq!(d.for_severity(&Severity::Info), Some(Duration::from_secs(5)));
-        assert_eq!(d.for_severity(&Severity::Warning), Some(Duration::from_secs(15)));
+        assert_eq!(
+            d.for_severity(&Severity::Info),
+            Some(Duration::from_secs(5))
+        );
+        assert_eq!(
+            d.for_severity(&Severity::Warning),
+            Some(Duration::from_secs(15))
+        );
         assert_eq!(d.for_severity(&Severity::Critical), None);
     }
 

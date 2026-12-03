@@ -62,7 +62,7 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 ### CLI Hook
 
-向 CLI AI 辅助工具（Claude Code、Codex、OpenCode、Gemini CLI、Kiro、CodeBuddy、Qoder、Kimi Code）注入 hook，让它们的事件变成通知。在 **设置 → CLI Hook** 中配置：启用 Hook 注入、设置 Webhook 端口，然后按工具安装 hook（或用「安装所有已启用」批量操作）。
+向 CLI AI 辅助工具、WorkBuddy 桌面版及 Google Antigravity（Claude Code、Codex、OpenCode、Gemini CLI、Antigravity、Kiro、CodeBuddy、WorkBuddy、Qoder、Kimi Code、DeepSeek Harness）注入 hook，让它们的事件变成通知。在 **设置 → CLI Hook** 的「CLI 接入」中按工具安装或使用「安装所选」，在「CLI 提醒」中配置通知行为。
 
 | 提醒 | 触发时机 |
 |------|----------|

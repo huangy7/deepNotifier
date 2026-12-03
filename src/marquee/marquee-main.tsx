@@ -2,21 +2,12 @@ import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
-
-interface MarqueeConfig {
-  position: "Top" | "Bottom";
-  speed: number;
-  height: number;
-  font_size: number;
-  font_family: string;
-  icon_before: string;
-  icon_after: string;
-  bg_color: string;
-  text_color: string;
-  opacity: number;
-  duration_secs: number;
-  tracks: number;
-}
+import type { MarqueeConfig, MarqueeStyle } from "../types";
+import { MARQUEE_PRESETS } from "./presets";
+import { MarqueeArt } from "./MarqueeArt";
+import { MarqueeFinish } from "./MarqueeFinish";
+import { MoonwindowArt } from "./MoonwindowArt";
+import "./marquee.css";
 
 interface MarqueeSnapshot {
   tracks: (string | null)[];
@@ -24,59 +15,74 @@ interface MarqueeSnapshot {
 }
 
 const DEFAULT_CONFIG: MarqueeConfig = {
+  style: "minimal",
   position: "Top",
   speed: 100,
-  height: 40,
+  height: 52,
   font_size: 16,
-  font_family: "sans-serif",
-  icon_before: "",
-  icon_after: "",
-  bg_color: "#1e3a5f",
-  text_color: "#ffffff",
-  opacity: 0.9,
+  font_family: "'Noto Sans SC', sans-serif",
+  bg_color: "#090a0d",
+  text_color: "#f5f5f2",
+  opacity: 0.76,
   duration_secs: 30,
   tracks: 2,
 };
 
-const SEPARATOR = "  •  ";
+const STYLES: MarqueeStyle[] = [
+  "neon",
+  "cream",
+  "minimal",
+  "game",
+  "chinese",
+  "playful",
+  "pixel",
+  "glass",
+  "newspaper",
+  "botanical",
+  "industrial",
+  "starry",
+  "ink",
+  "azure",
+  "moonwindow",
+];
 
-/// Background color with the opacity applied to its alpha channel. The
-/// opacity setting controls ONLY the bar's background: text always renders at
-/// full strength so it stays readable on a see-through bar. Non-hex colors
-/// fall back to being used as-is.
-function bgWithOpacity(bg: string, opacity: number): string {
-  if (bg === "transparent") return "transparent";
-  const short = /^#([0-9a-f])([0-9a-f])([0-9a-f])$/i.exec(bg);
-  const long = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(bg);
-  const [r, g, b] = long
-    ? [parseInt(long[1], 16), parseInt(long[2], 16), parseInt(long[3], 16)]
-    : short
-      ? [parseInt(short[1] + short[1], 16), parseInt(short[2] + short[2], 16), parseInt(short[3] + short[3], 16)]
-      : [];
-  if (r === undefined) return bg;
-  return `rgba(${r}, ${g}, ${b}, ${opacity})`;
+function normalizeStyle(style: string | undefined): MarqueeStyle {
+  return STYLES.includes(style as MarqueeStyle) ? (style as MarqueeStyle) : "minimal";
 }
 
-function trackContent(config: MarqueeConfig, text: string): string {
+function MarqueeItem({ text, style }: { text: string; style: MarqueeStyle }) {
   return (
-    (config.icon_before ? config.icon_before + " " : "") +
-    text +
-    (config.icon_after ? " " + config.icon_after : "")
+    <span className="marquee-item">
+      <span className="marquee-visuals" aria-hidden="true">
+        {style === "moonwindow" ? (
+          <MoonwindowArt />
+        ) : (
+          <>
+            <MarqueeArt style={style} />
+            <MarqueeFinish style={style} />
+          </>
+        )}
+      </span>
+      <span className="marquee-arrow marquee-arrow-left" aria-hidden="true" />
+      <span className="marquee-text">{text}</span>
+      <span className="marquee-arrow marquee-arrow-right" aria-hidden="true" />
+    </span>
   );
 }
 
 function TrackRow({
   text,
   config,
+  style,
   heightPct,
 }: {
   text: string;
   config: MarqueeConfig;
+  style: MarqueeStyle;
   heightPct: number;
 }) {
   const innerRef = useRef<HTMLDivElement>(null);
-  const content = trackContent(config, text);
-  const duration = content.length * (100 / config.speed);
+  const sequenceRef = useRef<HTMLSpanElement>(null);
 
   // JS-driven scrolling via `left` (NO CSS transform/animation). CSS
   // transform animations get their own compositor layer, which fails to
@@ -90,48 +96,31 @@ function TrackRow({
     const timer = setInterval(() => {
       const now = performance.now();
       if (start === null) start = now;
-      const track = el.scrollWidth; // includes the 100% left padding
-      const dist = track * 0.6666;
-      const phase = (((now - start) / 1000) % duration) / duration;
-      el.style.left = `${-phase * dist}px`;
+      const cycle = sequenceRef.current?.offsetWidth ?? el.scrollWidth / 3;
+      const viewport = el.parentElement?.clientWidth ?? window.innerWidth;
+      const traveled = ((now - start) / 1000) * Math.max(config.speed, 1);
+      const left = traveled <= viewport
+        ? viewport - traveled
+        : -((traveled - viewport) % cycle);
+      el.style.left = `${left}px`;
     }, 33);
     return () => clearInterval(timer);
-  }, [content, duration]);
+  }, [text, config.speed]);
 
   return (
-    <div
-      style={{
-        width: "100%",
-        height: `${heightPct}%`,
-        display: "flex",
-        alignItems: "center",
-        overflow: "hidden",
-        position: "relative",
-      }}
-    >
-      <div
-        ref={innerRef}
-        style={{
-          display: "inline-block",
-          whiteSpace: "nowrap",
-          color: config.text_color,
-          fontSize: `${config.font_size}px`,
-          fontFamily: config.font_family,
-          fontWeight:
-            config.font_family.includes("ZCOOL") || config.font_family.includes("Liu Jian")
-              ? 400
-              : 600,
-          letterSpacing: "0.05em",
-          position: "relative",
-          left: 0,
-          paddingLeft: "100%",
-        }}
-      >
-        {content}
-        <span style={{ padding: "0 80px" }}>{SEPARATOR}</span>
-        {content}
-        <span style={{ padding: "0 80px" }}>{SEPARATOR}</span>
-        {content}
+    <div className="marquee-track" style={{ height: `${heightPct}%` }}>
+      <div ref={innerRef} className="marquee-scroll">
+        {[0, 1, 2].map((index) => (
+          <span
+            className="marquee-sequence"
+            ref={index === 0 ? sequenceRef : undefined}
+            aria-hidden={index > 0 ? "true" : undefined}
+            key={index}
+          >
+            <MarqueeItem text={text} style={style} />
+            <span className="marquee-gap" aria-hidden="true" />
+          </span>
+        ))}
       </div>
     </div>
   );
@@ -144,6 +133,26 @@ function Marquee() {
   // webview hosted on the dGPU-driven monitor can silently stop receiving
   // Tauri events, so polling get_marquee_state is the reliable channel there.
   useEffect(() => {
+    const demoParams = new URLSearchParams(window.location.search);
+    const demoStyle = demoParams.get("demo");
+    if (demoStyle) {
+      const preset = Object.values(MARQUEE_PRESETS).find((item) => item.style === demoStyle);
+      if (preset) {
+        const demoOpacity = Number(demoParams.get("opacity"));
+        setSnapshot({
+          tracks: ["欢迎来到直播间"],
+          config: {
+            ...DEFAULT_CONFIG,
+            ...preset,
+            opacity: Number.isFinite(demoOpacity) && demoParams.has("opacity")
+              ? Math.min(1, Math.max(0, demoOpacity))
+              : preset.opacity,
+          },
+        });
+        return;
+      }
+    }
+
     // Keep object identity when unchanged: a fresh snapshot every poll would
     // retrigger the scroll effects and restart the animations every second.
     const apply = (next: MarqueeSnapshot | null) =>
@@ -171,6 +180,7 @@ function Marquee() {
   }, []);
 
   const config = snapshot?.config ?? DEFAULT_CONFIG;
+  const style = normalizeStyle(config.style);
   // Only active tracks are rendered. The container fills the whole window
   // (100vh) and the tracks split it evenly, rather than sizing content from
   // config.height: on mixed-DPI multi-monitor setups the backend's physical
@@ -181,22 +191,26 @@ function Marquee() {
 
   if (active.length === 0) return null;
 
+  const sceneStyle = {
+    "--marquee-opacity": config.opacity,
+    "--user-bg": config.bg_color,
+    "--user-text": config.text_color,
+    "--user-font": config.font_family,
+    "--user-font-size": `${config.font_size}px`,
+  } as React.CSSProperties;
+
   return (
-    <div
-      style={{
-        width: "100vw",
-        height: "100vh",
-        backgroundColor: bgWithOpacity(config.bg_color, config.opacity),
-        overflow: "hidden",
-        position: "relative",
-      }}
-    >
+    <div className={`marquee-scene marquee-${style}`} style={sceneStyle}>
+      <div className="marquee-backdrop" aria-hidden="true">
+        <div className="marquee-ambient" />
+      </div>
       {active.map((text, i) => (
         // Index in the key guards against duplicate texts on two tracks.
         <TrackRow
           key={`${i}:${text}`}
           text={text}
           config={config}
+          style={style}
           heightPct={100 / active.length}
         />
       ))}

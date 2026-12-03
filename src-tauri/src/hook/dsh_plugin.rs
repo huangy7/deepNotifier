@@ -98,6 +98,78 @@ pub fn detect_runner() -> Option<DshRunner> {
     None
 }
 
+fn is_dsh_process(name: &str, command_line: &str) -> bool {
+    let name = name
+        .rsplit(['\\', '/'])
+        .next()
+        .unwrap_or(name)
+        .to_ascii_lowercase();
+    if matches!(name.as_str(), "dsh" | "dsh.exe" | "dsh-tui" | "dsh-tui.exe") {
+        return true;
+    }
+    if !matches!(name.as_str(), "node" | "node.exe" | "nodejs" | "nodejs.exe") {
+        return false;
+    }
+    command_line
+        .replace('\\', "/")
+        .to_ascii_lowercase()
+        .contains("@deepseek-ai/dsh")
+}
+
+#[cfg(windows)]
+pub fn is_dsh_running() -> bool {
+    let script = "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and ($_.Name -match '^(dsh|dsh-tui|node|nodejs)(\\.exe)?$') } | Select-Object Name,CommandLine | ConvertTo-Json -Compress";
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let Ok(output) = cmd.output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    let Ok(processes) = serde_json::from_slice::<serde_json::Value>(&output.stdout) else {
+        return false;
+    };
+    match processes {
+        serde_json::Value::Array(items) => items.iter().any(|process| {
+            is_dsh_process(
+                process.get("Name").and_then(|v| v.as_str()).unwrap_or(""),
+                process
+                    .get("CommandLine")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            )
+        }),
+        serde_json::Value::Object(process) => is_dsh_process(
+            process.get("Name").and_then(|v| v.as_str()).unwrap_or(""),
+            process
+                .get("CommandLine")
+                .and_then(|v| v.as_str())
+                .unwrap_or(""),
+        ),
+        _ => false,
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_dsh_running() -> bool {
+    let Ok(output) = Command::new("ps").args(["-eo", "comm=,args="]).output() else {
+        return false;
+    };
+    if !output.status.success() {
+        return false;
+    }
+    String::from_utf8_lossy(&output.stdout).lines().any(|line| {
+        let mut parts = line.trim().splitn(2, char::is_whitespace);
+        let name = parts.next().unwrap_or("");
+        let command_line = parts.next().unwrap_or("").trim();
+        is_dsh_process(name, command_line)
+    })
+}
+
 /// The manual command users can run when automatic install/remove is skipped.
 fn manual_hint(runner: Option<DshRunner>, op: &str, profile: &str) -> String {
     let base = runner
@@ -159,7 +231,11 @@ impl BridgeInstallOutcome {
             parts.push("pnpm was missing; installed automatically via npm".to_string());
         }
         if !self.installed.is_empty() {
-            let verb = if op == "add" { "installed into" } else { "removed from" };
+            let verb = if op == "add" {
+                "installed into"
+            } else {
+                "removed from"
+            };
             parts.push(format!(
                 "bridge plugin {} profiles: {}",
                 verb,
@@ -249,7 +325,8 @@ fn probe_dsh_version(runner: DshRunner) -> Option<String> {
                 let v = buf.trim().to_string();
                 // Expect a bare semver-ish token like "0.2.2-rc.1".
                 if v.chars().next().is_some_and(|c| c.is_ascii_digit())
-                    && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+                    && v.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
                 {
                     return Some(v);
                 }
@@ -296,12 +373,7 @@ fn wait_child(child: &mut std::process::Child, timeout: Duration) -> Result<(), 
 /// Run `dsh plugin --profile <profile> <op> <pkg-spec>` with a timeout.
 /// stdio is nulled rather than piped: pnpm output can fill the pipe buffer
 /// and deadlock a try_wait poll loop.
-fn run_plugin_op(
-    runner: DshRunner,
-    op: &str,
-    profile: &str,
-    pkg_spec: &str,
-) -> Result<(), String> {
+fn run_plugin_op(runner: DshRunner, op: &str, profile: &str, pkg_spec: &str) -> Result<(), String> {
     let args = ["plugin", "--profile", profile, op, pkg_spec];
     let mut child = dsh_command(runner, &args)
         .stdin(Stdio::null())
@@ -353,8 +425,12 @@ fn ensure_pnpm() -> Result<bool, String> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("failed to spawn npm: {}", e))?;
-    wait_child(&mut child, PNPM_INSTALL_TIMEOUT)
-        .map_err(|e| format!("auto-install of pnpm failed ({}) — run `npm i -g pnpm` manually", e))?;
+    wait_child(&mut child, PNPM_INSTALL_TIMEOUT).map_err(|e| {
+        format!(
+            "auto-install of pnpm failed ({}) — run `npm i -g pnpm` manually",
+            e
+        )
+    })?;
 
     if on_path("pnpm") {
         Ok(true)
@@ -481,6 +557,30 @@ mod tests {
 
         assert_eq!(list_profiles_in(&profiles), ["headless", "web"]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn process_detection_recognizes_direct_and_node_dsh() {
+        assert!(is_dsh_process("dsh.exe", ""));
+        assert!(is_dsh_process("/usr/local/bin/dsh-tui", "dsh-tui web"));
+        assert!(is_dsh_process(
+            "node.exe",
+            r"node C:\Users\user\node_modules\@deepseek-ai\dsh\dist\index.js web"
+        ));
+        assert!(is_dsh_process(
+            "node",
+            "node /home/user/.npm/_npx/@deepseek-ai/dsh/dist/index.js"
+        ));
+    }
+
+    #[test]
+    fn process_detection_rejects_unrelated_processes() {
+        assert!(!is_dsh_process("node.exe", "node app.js"));
+        assert!(!is_dsh_process(
+            "powershell.exe",
+            "script mentioning @deepseek-ai/dsh"
+        ));
+        assert!(!is_dsh_process("codex.exe", "@deepseek-ai/dsh"));
     }
 
     #[test]
