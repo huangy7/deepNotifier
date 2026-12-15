@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use crate::config::schema::{default_cli_tools, AppConfig, NotificationMode, PollEndpoint};
+use crate::config::schema::{
+    default_cli_tools, AppConfig, NotificationMode, PollEndpoint, ServerEndpoint,
+};
 
 /// Compile-time embedded default config (DEEPNOTIFIER_DEFAULT_CONFIG at build
 /// time; empty when unset). Written by build.rs into OUT_DIR.
@@ -25,6 +27,7 @@ pub fn embedded_default() -> AppConfig {
             tracing::info!("Using build-time embedded default config");
             migrate_notification_mode(&mut config);
             migrate_legacy_todo(&mut config);
+            migrate_legacy_server(&mut config);
             config
         }
         Err(e) => {
@@ -124,6 +127,41 @@ fn migrate_legacy_todo(config: &mut AppConfig) -> bool {
     changed
 }
 
+fn migrate_legacy_server(config: &mut AppConfig) -> bool {
+    let server = &mut config.server;
+    if server.server_url.trim().is_empty() {
+        return false;
+    }
+
+    let server_url = std::mem::take(&mut server.server_url)
+        .trim_end_matches('/')
+        .to_string();
+    if !server
+        .endpoints
+        .iter()
+        .any(|endpoint| endpoint.server_url == server_url)
+    {
+        server.endpoints.push(ServerEndpoint {
+            id: uuid::Uuid::new_v4().to_string(),
+            server_url,
+            api_token: std::mem::take(&mut server.api_token),
+            auth_method: server.auth_method,
+            device_id: std::mem::take(&mut server.device_id),
+            ws_token: std::mem::take(&mut server.ws_token),
+            username: std::mem::take(&mut server.username),
+            display_name: std::mem::take(&mut server.display_name),
+            ..ServerEndpoint::default()
+        });
+    } else {
+        server.api_token.clear();
+        server.device_id.clear();
+        server.ws_token.clear();
+        server.username.clear();
+        server.display_name.clear();
+    }
+    true
+}
+
 pub fn load_or_create(config_dir: &Path) -> AppConfig {
     let config_path = config_dir.join("config.toml");
     if config_path.exists() {
@@ -133,7 +171,9 @@ pub fn load_or_create(config_dir: &Path) -> AppConfig {
                     tracing::info!("Loaded config from {}", config_path.display());
                     merge_new_cli_tools(&mut config);
                     let mode_migrated = migrate_notification_mode(&mut config);
-                    if migrate_legacy_todo(&mut config) || mode_migrated {
+                    let todo_migrated = migrate_legacy_todo(&mut config);
+                    let server_migrated = migrate_legacy_server(&mut config);
+                    if todo_migrated || mode_migrated || server_migrated {
                         save(config_dir, &config);
                     }
                     return config;
@@ -276,10 +316,16 @@ max_history = 100
 
     #[test]
     fn embedded_partial_toml_overlays_defaults() {
-        let config = parse_embedded(
+        let mut config = parse_embedded(
             r#"
 [server]
 server_url = "https://alert.example.com"
+api_token = "user-token"
+device_id = "device-1"
+ws_token = "ws-secret"
+push_token = "fcm-token"
+username = "alice"
+display_name = "Alice"
 
 [todo]
 pull_enabled = true
@@ -287,8 +333,20 @@ push_port = 4000
 "#,
         )
         .expect("partial embedded config must parse");
-        assert_eq!(config.server.server_url, "https://alert.example.com");
-        assert_eq!(config.server.auth_method, Default::default());
+        assert!(migrate_legacy_server(&mut config));
+        assert_eq!(config.server.endpoints.len(), 1);
+        let endpoint = &config.server.endpoints[0];
+        assert!(!endpoint.id.is_empty());
+        assert_eq!(endpoint.server_url, "https://alert.example.com");
+        assert_eq!(endpoint.api_token, "user-token");
+        assert_eq!(endpoint.device_id, "device-1");
+        assert_eq!(endpoint.ws_token, "ws-secret");
+        assert_eq!(endpoint.username, "alice");
+        assert_eq!(endpoint.display_name, "Alice");
+        assert_eq!(config.server.push_token, "fcm-token");
+        assert!(config.server.server_url.is_empty());
+        assert_eq!(endpoint.auth_method, Default::default());
+        assert!(!migrate_legacy_server(&mut config));
         assert!(config.todo.pull_enabled);
         assert_eq!(config.todo.push_port, 4000);
         // Untouched fields keep their defaults

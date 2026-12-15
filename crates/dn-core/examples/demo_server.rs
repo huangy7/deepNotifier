@@ -1,41 +1,44 @@
-//! Minimal reference implementation of the deepNotifier protocol v1.
+//! Local-integration demo for the WSS-only deepNotifier protocol v1.
 //!
-//! This is a local-integration demo ONLY. It deliberately does NOT implement
-//! device persistence, FCM/APNs push, or the `since` back-fill endpoint —
-//! see `docs/protocol-v1.md` for the full contract.
-//!
-//! Run:  cargo run -p dn-core --example demo_server
-//! Push:  curl -X POST localhost:3930/push \
-//!          -H "Content-Type: application/json" \
-//!          -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info"}'
+//! Run: cargo run -p dn-core --example demo_server
+//! Push: curl -X POST localhost:3930/push -H "Content-Type: application/json" -d '{"title":"Deploy finished","body":"Build #42 passed"}'
 
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
         Query, State,
     },
-    http::{header::AUTHORIZATION, HeaderMap, StatusCode},
-    response::Response,
+    http::StatusCode,
     routing::{get, post},
     Json, Router,
 };
 use chrono::Local;
 use dn_core::{
-    AuthTokenResponse, ClientMessage, NotificationEvent, NotificationSource, Platform,
-    RegisterDeviceResponse, ServerAuthMethod, ServerMessage, Severity, TodoEvent, UserInfo,
+    AuthCredentials, ClientMessage, NotificationDeviceState, NotificationEvent,
+    NotificationFeedbackAction, RegisterDeviceResponse, ServerAuthMethod, ServerMessage, Severity,
+    TodoEvent, UserInfo, CLIENT_CAPABILITIES,
 };
-use futures_util::{sink::SinkExt, stream::StreamExt};
+use futures_util::{sink::SinkExt, stream::SplitSink, StreamExt};
 use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{broadcast, Mutex};
 
-use tokio::sync::broadcast;
-
-const PORT: u16 = 3930;
+const DEFAULT_PORT: u16 = 3930;
 const PING_INTERVAL_SECS: u64 = 25;
+
+#[derive(Clone, Default)]
+struct DeviceRecord {
+    ws_token: String,
+    push_provider: Option<String>,
+    push_token: Option<String>,
+    feedback: HashMap<String, NotificationDeviceState>,
+}
 
 #[derive(Clone)]
 struct AppState {
-    /// Serialized `ServerMessage::Notification` JSON broadcast to all clients.
     events_tx: broadcast::Sender<String>,
+    events: Arc<Mutex<Vec<NotificationEvent>>>,
+    devices: Arc<Mutex<HashMap<String, DeviceRecord>>>,
     auth_method: ServerAuthMethod,
 }
 
@@ -48,220 +51,419 @@ async fn main() {
     };
     let state = AppState {
         events_tx,
+        events: Arc::new(Mutex::new(Vec::new())),
+        devices: Arc::new(Mutex::new(HashMap::new())),
         auth_method,
     };
-
     let app = Router::new()
         .route("/api/v1/ws", get(ws_handler))
-        .route("/api/v1/auth/token", post(issue_token))
-        .route("/api/v1/devices", post(register_device))
         .route("/push", post(push))
         .route("/healthz", get(|| async { "ok" }))
         .with_state(state);
-
-    let addr = format!("0.0.0.0:{PORT}");
+    let port = std::env::var("DEMO_PORT")
+        .ok()
+        .and_then(|value| value.parse::<u16>().ok())
+        .unwrap_or(DEFAULT_PORT);
+    let addr = format!("0.0.0.0:{port}");
     println!("demo-server listening on {addr}");
-    println!("demo: any ?token= accepted, any bearer token accepted");
-    println!("demo: unauthenticated clients receive auth_required method={auth_method:?}");
-    println!("demo: any non-empty basic credentials accepted at /api/v1/auth/token");
+    println!("demo: any non-empty token/basic credentials accepted");
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
 
-async fn issue_token(headers: HeaderMap) -> Result<Json<AuthTokenResponse>, StatusCode> {
-    let authenticated = headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Basic "))
-        .is_some_and(|value| !value.trim().is_empty());
-    if !authenticated {
-        return Err(StatusCode::UNAUTHORIZED);
-    }
-    Ok(Json(AuthTokenResponse {
-        api_token: "demo-api-token".into(),
-    }))
-}
-
-async fn register_device() -> Json<RegisterDeviceResponse> {
-    Json(RegisterDeviceResponse {
-        device_id: "demo-device".into(),
-        ws_token: "demo-ws-token".into(),
-        user: Some(UserInfo {
-            username: "demo-user".into(),
-            display_name: Some("Demo User".into()),
+async fn push(
+    State(state): State<AppState>,
+    Json(input): Json<HashMap<String, String>>,
+) -> Result<Json<NotificationEvent>, StatusCode> {
+    let event = NotificationEvent {
+        id: uuid::Uuid::new_v4().to_string(),
+        source: dn_core::NotificationSource::Custom,
+        event_type: input
+            .get("event_type")
+            .cloned()
+            .unwrap_or_else(|| "demo".into()),
+        title: input.get("title").cloned().unwrap_or_default(),
+        body: input.get("body").cloned().unwrap_or_default(),
+        severity: match input.get("severity").map(String::as_str) {
+            Some("Warning") => Severity::Warning,
+            Some("Critical") => Severity::Critical,
+            _ => Severity::Info,
+        },
+        timestamp: Local::now(),
+        raw_payload: None,
+        url: input.get("url").cloned(),
+        pid: None,
+        todo: input.get("todo").map(|text| TodoEvent {
+            id: text.clone(),
+            text: text.clone(),
+            due_date: String::new(),
+            completed: None,
         }),
-    })
+        expires_at: input
+            .get("expires_at")
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .map(|value| value.with_timezone(&Local)),
+        device_state: None,
+    };
+    state.events.lock().await.push(event.clone());
+    let message = ServerMessage::Notification {
+        v: 1,
+        event: event.clone(),
+    };
+    let text = serde_json::to_string(&message).unwrap();
+    let _ = state.events_tx.send(text);
+    Ok(Json(event))
 }
 
 async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<AppState>,
     Query(query): Query<HashMap<String, String>>,
-) -> Response {
-    let authenticated = query.get("token").is_some_and(|token| !token.is_empty());
+) -> impl axum::response::IntoResponse {
     ws.on_upgrade(move |socket| async move {
-        if authenticated {
-            handle_socket(socket, state).await;
-        } else {
-            advertise_auth_method(socket, state.auth_method).await;
-        }
+        handle_socket(socket, state, query.get("token").cloned()).await;
     })
 }
 
-async fn advertise_auth_method(mut socket: WebSocket, method: ServerAuthMethod) {
-    let message = ServerMessage::AuthRequired { v: 1, method };
-    let _ = socket
-        .send(Message::Text(
-            serde_json::to_string(&message).unwrap().into(),
-        ))
-        .await;
+struct Session {
+    api_token: Option<String>,
+    device_id: Option<String>,
 }
 
-async fn handle_socket(socket: WebSocket, state: AppState) {
-    let (mut sender, mut receiver) = socket.split();
-    let mut events_rx = state.events_tx.subscribe();
-
-    // Server speaks first: hello.
-    let hello = ServerMessage::Hello {
-        v: 1,
-        server_time: Local::now().to_rfc3339(),
-        missed_events: 0,
-    };
-    if sender
-        .send(Message::Text(serde_json::to_string(&hello).unwrap().into()))
+async fn send(
+    writer: &mut SplitSink<WebSocket, Message>,
+    message: ServerMessage,
+) -> Result<(), ()> {
+    let text = serde_json::to_string(&message).map_err(|_| ())?;
+    writer
+        .send(Message::Text(text.into()))
         .await
-        .is_err()
-    {
-        return;
+        .map_err(|_| ())
+}
+
+async fn send_error(
+    writer: &mut SplitSink<WebSocket, Message>,
+    request_id: Option<String>,
+    code: &str,
+    message: &str,
+) -> Result<(), ()> {
+    send(
+        writer,
+        ServerMessage::Error {
+            v: 1,
+            request_id,
+            code: code.into(),
+            message: message.into(),
+            retryable: false,
+        },
+    )
+    .await
+}
+
+async fn send_hello(
+    writer: &mut SplitSink<WebSocket, Message>,
+    state: &AppState,
+) -> Result<(), ()> {
+    send(
+        writer,
+        ServerMessage::Hello {
+            v: 1,
+            server_time: Local::now().to_rfc3339(),
+            missed_events: state.events.lock().await.len() as u64,
+            capabilities: CLIENT_CAPABILITIES
+                .iter()
+                .map(|capability| capability.to_string())
+                .collect(),
+        },
+    )
+    .await
+}
+
+async fn handle_socket(socket: WebSocket, state: AppState, ws_token: Option<String>) {
+    let (mut writer, mut reader) = socket.split();
+    let mut session = Session {
+        api_token: None,
+        device_id: None,
+    };
+    if let Some(token) = ws_token.filter(|token| !token.is_empty()) {
+        let devices = state.devices.lock().await;
+        if let Some((device_id, _)) = devices.iter().find(|(_, device)| device.ws_token == token) {
+            session.device_id = Some(device_id.clone());
+            drop(devices);
+            if send_hello(&mut writer, &state).await.is_err() {
+                return;
+            }
+        } else {
+            let _ = send_error(&mut writer, None, "unauthorized", "invalid ws_token").await;
+            let _ = writer.close().await;
+            return;
+        }
+    } else {
+        let required = ServerMessage::AuthRequired {
+            v: 1,
+            method: state.auth_method,
+            reason: None,
+        };
+        if send(&mut writer, required).await.is_err() {
+            return;
+        }
     }
 
+    let mut events_rx = state.events_tx.subscribe();
     let mut ping_timer = tokio::time::interval(std::time::Duration::from_secs(PING_INTERVAL_SECS));
-    ping_timer.tick().await; // skip the immediate first tick
-
+    ping_timer.tick().await;
     loop {
         tokio::select! {
-            // Forward broadcast notifications to this client.
-            msg = events_rx.recv() => {
-                match msg {
-                    Ok(text) => {
-                        if sender.send(Message::Text(text.into())).await.is_err() { break; }
+            event = events_rx.recv() => {
+                match event {
+                    Ok(text) if session.device_id.is_some() => {
+                        if writer.send(Message::Text(text.into())).await.is_err() { break; }
                     }
-                    Err(broadcast::error::RecvError::Lagged(n)) => {
-                        println!("client lagged, {n} events skipped");
-                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(_) => break,
                 }
             }
-            // Heartbeat.
             _ = ping_timer.tick() => {
-                let ping = ServerMessage::Ping {
-                    v: 1,
-                    ts: Local::now().timestamp() as u64,
-                };
-                if sender
-                    .send(Message::Text(serde_json::to_string(&ping).unwrap().into()))
-                    .await
-                    .is_err()
-                { break; }
+                let message = ServerMessage::Ping { v: 1, ts: Local::now().timestamp() as u64 };
+                if send(&mut writer, message).await.is_err() { break; }
             }
-            // Client messages: hello / pong / ack.
-            item = receiver.next() => {
-                match item {
-                    Some(Ok(Message::Text(text))) => {
-                        match serde_json::from_str::<ClientMessage>(&text) {
-                            Ok(ClientMessage::Hello { platform, app_version, .. }) => {
-                                let pf = match platform {
-                                    Platform::Android => "android",
-                                    Platform::Ios => "ios",
-                                };
-                                println!("client hello: {pf} v{app_version}");
-                            }
-                            Ok(ClientMessage::Pong { .. }) => {}
-                            Ok(ClientMessage::Ack { ids, .. }) => {
-                                println!("ack: {} event(s)", ids.len());
-                            }
-                            Err(e) => println!("bad client message: {e}"),
-                        }
-                    }
+            item = reader.next() => {
+                let text = match item {
+                    Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Close(_))) | None => break,
+                    Some(Ok(_)) => continue,
                     Some(Err(_)) => break,
-                    _ => {}
-                }
+                };
+                let message = match serde_json::from_str::<ClientMessage>(&text) {
+                    Ok(message) => message,
+                    Err(error) => {
+                        if send_error(&mut writer, None, "invalid_request", &error.to_string()).await.is_err() { break; }
+                        continue;
+                    }
+                };
+                let result = handle_client_message(&mut writer, &state, &mut session, message).await;
+                if result.is_err() { break; }
             }
         }
     }
-    println!("client disconnected");
 }
 
-async fn push(
-    State(state): State<AppState>,
-    Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
-    let get = |k: &str| {
-        body.get(k)
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string()
-    };
-    let severity = match get("severity").to_lowercase().as_str() {
-        "warning" => Severity::Warning,
-        "critical" => Severity::Critical,
-        _ => Severity::Info,
-    };
-    let is_todo = get("type") == "todo" || get("event_type") == "todo";
-    let todo = is_todo.then(|| TodoEvent {
-        id: body
-            .get("todo_id")
-            .or_else(|| body.get("id"))
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_string(),
-        text: {
-            let text = get("text");
-            if text.is_empty() {
-                get("title")
-            } else {
-                text
+async fn handle_client_message(
+    writer: &mut SplitSink<WebSocket, Message>,
+    state: &AppState,
+    session: &mut Session,
+    message: ClientMessage,
+) -> Result<(), ()> {
+    match message {
+        ClientMessage::Authenticate {
+            request_id,
+            credentials,
+            ..
+        } => {
+            let (method, api_token) = match credentials {
+                AuthCredentials::Token { api_token } if !api_token.trim().is_empty() => {
+                    (ServerAuthMethod::Token, api_token)
+                }
+                AuthCredentials::Basic { username, password }
+                    if !username.trim().is_empty() && !password.is_empty() =>
+                {
+                    (ServerAuthMethod::Basic, "demo-api-token".to_string())
+                }
+                _ => {
+                    return send_error(
+                        writer,
+                        Some(request_id),
+                        "unauthorized",
+                        "invalid credentials",
+                    )
+                    .await;
+                }
+            };
+            if method != state.auth_method {
+                return send_error(
+                    writer,
+                    Some(request_id),
+                    "invalid_request",
+                    "wrong authentication method",
+                )
+                .await;
             }
-        },
-        due_date: body
-            .get("due_date")
-            .or_else(|| body.get("due_at"))
-            .and_then(|value| value.as_str())
-            .unwrap_or("")
-            .to_string(),
-        completed: body.get("completed").and_then(|value| value.as_bool()),
-    });
-    let title = {
-        let title = get("title");
-        if title.is_empty() {
-            get("text")
-        } else {
-            title
+            session.api_token = Some(api_token.clone());
+            send(
+                writer,
+                ServerMessage::Authenticated {
+                    v: 1,
+                    request_id,
+                    api_token: (method == ServerAuthMethod::Basic).then_some(api_token),
+                },
+            )
+            .await
         }
-    };
-    let event = NotificationEvent {
-        id: uuid::Uuid::new_v4().to_string(),
-        source: NotificationSource::Custom,
-        event_type: if todo.is_some() {
-            "todo".into()
-        } else {
-            get("event_type")
-        },
-        title,
-        body: get("body"),
-        severity,
-        timestamp: Local::now(),
-        raw_payload: None,
-        url: body.get("url").and_then(|v| v.as_str()).map(Into::into),
-        pid: None,
-        todo,
-    };
-    let msg = ServerMessage::Notification { v: 1, event };
-    let n = state
-        .events_tx
-        .send(serde_json::to_string(&msg).unwrap())
-        .unwrap_or(0);
-    println!("pushed to {n} client(s)");
-    Json(serde_json::json!({ "delivered_to": n }))
+        ClientMessage::RegisterDevice {
+            request_id,
+            registration,
+            ..
+        } => {
+            if session.api_token.is_none() {
+                return send_error(
+                    writer,
+                    Some(request_id),
+                    "unauthorized",
+                    "authenticate first",
+                )
+                .await;
+            }
+            let device_id = format!("dev_{}", uuid::Uuid::new_v4());
+            let ws_token = format!("wst_{}", uuid::Uuid::new_v4());
+            state.devices.lock().await.insert(
+                device_id.clone(),
+                DeviceRecord {
+                    ws_token: ws_token.clone(),
+                    push_provider: registration
+                        .push_provider
+                        .map(|provider| format!("{provider:?}").to_lowercase()),
+                    push_token: registration.push_token,
+                    ..DeviceRecord::default()
+                },
+            );
+            session.device_id = Some(device_id.clone());
+            let registered = ServerMessage::DeviceRegistered {
+                v: 1,
+                request_id,
+                registration: RegisterDeviceResponse {
+                    device_id,
+                    ws_token,
+                    user: Some(UserInfo {
+                        username: "demo-user".into(),
+                        display_name: Some("Demo User".into()),
+                    }),
+                },
+            };
+            send(writer, registered).await?;
+            send_hello(writer, state).await
+        }
+        ClientMessage::CatchUp {
+            request_id,
+            device_id,
+            since,
+            ..
+        } => {
+            if session.device_id.as_deref() != Some(device_id.as_str()) {
+                return send_error(writer, Some(request_id), "forbidden", "wrong device").await;
+            }
+            let since = since.and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok());
+            let feedback = state
+                .devices
+                .lock()
+                .await
+                .get(&device_id)
+                .map(|device| device.feedback.clone())
+                .unwrap_or_default();
+            let events = state
+                .events
+                .lock()
+                .await
+                .iter()
+                .filter(|event| since.is_none_or(|since| event.timestamp > since))
+                .take(200)
+                .cloned()
+                .map(|mut event| {
+                    if let Some(state) = feedback.get(&event.id) {
+                        event.device_state = Some(state.clone());
+                    }
+                    event
+                })
+                .collect();
+            send(
+                writer,
+                ServerMessage::Events {
+                    v: 1,
+                    request_id,
+                    events,
+                },
+            )
+            .await
+        }
+        ClientMessage::UpdatePushToken {
+            request_id,
+            device_id,
+            push,
+            ..
+        } => {
+            if session.device_id.as_deref() != Some(device_id.as_str()) {
+                return send_error(writer, Some(request_id), "forbidden", "wrong device").await;
+            }
+            let mut devices = state.devices.lock().await;
+            let Some(device) = devices.get_mut(&device_id) else {
+                return send_error(writer, Some(request_id), "device_revoked", "unknown device")
+                    .await;
+            };
+            device.push_provider = Some(format!("{:?}", push.push_provider).to_lowercase());
+            device.push_token = Some(push.push_token);
+            drop(devices);
+            send(
+                writer,
+                ServerMessage::OperationSucceeded { v: 1, request_id },
+            )
+            .await
+        }
+        ClientMessage::UnregisterDevice {
+            request_id,
+            device_id,
+            ..
+        } => {
+            if session.device_id.as_deref() != Some(device_id.as_str()) {
+                return send_error(writer, Some(request_id), "forbidden", "wrong device").await;
+            }
+            state.devices.lock().await.remove(&device_id);
+            session.device_id = None;
+            send(
+                writer,
+                ServerMessage::OperationSucceeded { v: 1, request_id },
+            )
+            .await
+        }
+        ClientMessage::Hello {
+            platform,
+            app_version,
+            ..
+        } => {
+            println!("client hello: {platform:?} v{app_version}");
+            Ok(())
+        }
+        ClientMessage::Pong { .. } => Ok(()),
+        ClientMessage::Ack { ids, .. } => {
+            println!("ack: {}", ids.join(","));
+            Ok(())
+        }
+        ClientMessage::NotificationFeedback {
+            event_id,
+            action,
+            occurred_at,
+            ..
+        } => {
+            let Some(device_id) = &session.device_id else {
+                return Ok(());
+            };
+            let mut devices = state.devices.lock().await;
+            let Some(device) = devices.get_mut(device_id) else {
+                return Ok(());
+            };
+            let timestamp = chrono::DateTime::parse_from_rfc3339(&occurred_at)
+                .map(|value| value.with_timezone(&Local))
+                .unwrap_or_else(|_| Local::now());
+            let state = device.feedback.entry(event_id.clone()).or_default();
+            match action {
+                NotificationFeedbackAction::Opened => {
+                    state.opened_at.get_or_insert(timestamp);
+                }
+                NotificationFeedbackAction::Closed => {
+                    state.closed_at.get_or_insert(timestamp);
+                }
+            }
+            println!("feedback: {device_id} {event_id} {action:?}");
+            Ok(())
+        }
+    }
 }

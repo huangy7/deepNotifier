@@ -25,15 +25,31 @@ function sourceToString(s: NotificationSource): string {
 function MobileConnectionStatus() {
   const t = useI18n();
   const navigate = useNavigate();
-  const [status, setStatus] = useState<ServerStatus | null>(null);
+  const [statuses, setStatuses] = useState<ServerStatus[]>([]);
 
   useEffect(() => {
-    api.getMobileServerStatus().then(setStatus).catch(() => {});
-    const unlisten = onEvent<ServerStatus>("server-status", setStatus);
-    return () => { unlisten.then((fn) => fn()).catch(() => {}); };
+    api.getMobileServerStatus().then(setStatuses).catch(() => {});
+    const unlisten = onEvent<ServerStatus>("server-status", (status) => {
+      setStatuses((current) => {
+        const exists = current.some((item) => item.server_id === status.server_id);
+        return exists
+          ? current.map((item) => item.server_id === status.server_id ? status : item)
+          : [...current, status];
+      });
+    });
+    const unlistenRemoved = onEvent<string>("server-removed", (serverId) => {
+      setStatuses((current) => current.filter((status) => status.server_id !== serverId));
+    });
+    return () => {
+      unlisten.then((fn) => fn()).catch(() => {});
+      unlistenRemoved.then((fn) => fn()).catch(() => {});
+    };
   }, []);
 
-  const state = status?.state ?? "offline";
+  const onlineCount = statuses.filter((status) => status.state === "online").length;
+  const state = onlineCount > 0
+    ? "online"
+    : statuses.some((status) => status.state === "connecting") ? "connecting" : "offline";
   const stateLabel = {
     offline: t.settings.server.stateOffline,
     connecting: t.settings.server.stateConnecting,
@@ -56,7 +72,10 @@ function MobileConnectionStatus() {
       />
       <span className="text-xs font-medium text-text">{stateLabel}</span>
       <span className="min-w-0 flex-1 truncate text-right text-[11px] text-text-muted">
-        {status?.last_error || (status?.display_name ?? status?.username) || t.mobile.subscriptionHint}
+        {statuses.length === 0
+          ? t.mobile.subscriptionHint
+          : statuses.find((status) => status.last_error)?.last_error ||
+            `${onlineCount}/${statuses.length} · ${statuses.find((status) => status.state === "online")?.display_name || statuses[0].server_url}`}
       </span>
     </button>
   );
@@ -124,6 +143,13 @@ export function DashboardPage() {
     await clear();
     setSelected(null);
     setConfirmClear(false);
+  };
+
+  const handleOpen = (event: NotificationEvent) => {
+    setSelected(event);
+    if (!event.device_state?.opened_at) {
+      void api.mobileNotificationFeedback(event.id, "opened").catch(() => {});
+    }
   };
 
   return (
@@ -284,7 +310,7 @@ export function DashboardPage() {
               key={n.id}
               event={n}
               isNew={newIds.has(n.id)}
-              onOpen={isMobile ? setSelected : undefined}
+              onOpen={handleOpen}
             />
           ))
         )}

@@ -5,4 +5,5 @@ pub mod command_gen;
 pub mod discovery;
 pub mod dsh_plugin;
 pub mod injector;
+pub mod uninstall;
 pub mod workbuddy;

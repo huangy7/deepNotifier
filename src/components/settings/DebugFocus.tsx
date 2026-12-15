@@ -33,7 +33,7 @@ export function DebugFocus() {
   const testFocusPending = async () => {
     try {
       await api.focusPendingPid();
-      setResult("focusPendingPid called (check logs)");
+      setResult("focusPendingPid called (process focusing is disabled)");
     } catch (e) {
       setResult(`Error: ${e}`);
     }
@@ -60,7 +60,7 @@ export function DebugFocus() {
           Test focusPendingPid
         </Button>
         <span className="text-xs text-text-muted">
-          Calls the same command that onAction triggers
+          Calls the retained command; process focusing is temporarily disabled
         </span>
       </div>
 

@@ -4,8 +4,8 @@ use crate::notifier::dispatcher::{NotificationEvent, NotificationSource};
 use crate::state::AppState;
 use crate::todo::models::{TodoItem, TodoSource};
 
-pub async fn ingest_notification(
-    app_handle: &tauri::AppHandle,
+pub async fn ingest_notification<R: tauri::Runtime>(
+    app_handle: &tauri::AppHandle<R>,
     state: &AppState,
     event: &NotificationEvent,
     transport: &str,

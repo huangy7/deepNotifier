@@ -6,7 +6,7 @@ import { api, onEvent } from "@/lib/tauri";
 import { Bell, RefreshCw, Terminal, TriangleAlert } from "lucide-react";
 import { CLI_ICON_MAP } from "./cliIcons";
 import { CliAlertSettings } from "./CliAlertSettings";
-import type { HookConfig, CliToolConfig, HookInstallResult, NotificationConfig } from "@/types";
+import type { HookConfig, CliToolConfig, HookInstallResult, HookStatus, NotificationConfig } from "@/types";
 
 interface Props {
   config: HookConfig;
@@ -38,8 +38,9 @@ export function HookSettings({ config, notification, highlightCliIds, onChange, 
   // Which action is running: "all" | "uninstall-all" | "install:<id>" | "uninstall:<id>"
   const [busy, setBusy] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
+  const [refreshing, setRefreshing] = useState(true);
   const [cliStatuses, setCliStatuses] = useState<Record<string, boolean>>({});
+  const [hookStatuses, setHookStatuses] = useState<Record<string, HookStatus>>({});
   const [activeTab, setActiveTab] = useState<"access" | "alerts">("access");
 
   // Live step updates from the backend (dsh bridge install runs pnpm/npx
@@ -56,11 +57,14 @@ export function HookSettings({ config, notification, highlightCliIds, onChange, 
     setRefreshing(true);
     try {
       const statuses = await api.checkCliStatus();
-      const map: Record<string, boolean> = {};
+      const cliMap: Record<string, boolean> = {};
+      const hookMap: Record<string, HookStatus> = {};
       for (const s of statuses) {
-        map[s.cli_id] = s.cli_installed;
+        cliMap[s.cli_id] = s.cli_installed;
+        hookMap[s.cli_id] = s.hook_installed;
       }
-      setCliStatuses(map);
+      setCliStatuses(cliMap);
+      setHookStatuses(hookMap);
     } catch { /* ignore */ } finally {
       setRefreshing(false);
     }
@@ -232,6 +236,17 @@ export function HookSettings({ config, notification, highlightCliIds, onChange, 
               </div>
             </div>
 
+            {refreshing && (
+              <div
+                className="flex items-center gap-2 rounded-sm border border-accent/30 bg-accent-dim px-2.5 py-1.5 text-xs text-text-secondary"
+                role="status"
+                aria-live="polite"
+              >
+                <RefreshCw size={13} className="shrink-0 animate-spin text-accent" />
+                <span>{t.settings.hook.refreshingStatus}</span>
+              </div>
+            )}
+
             {/* Live progress while an install/uninstall is running */}
             {busy !== null && (
               <div className="flex items-center gap-2 text-xs text-text-secondary px-2.5 py-1.5 rounded-sm border border-accent/30 bg-accent-dim">
@@ -286,8 +301,9 @@ export function HookSettings({ config, notification, highlightCliIds, onChange, 
 
             {config.cli_tools.map((tool) => {
               const cliInstalled = cliStatuses[tool.id] === true;
-              const hookInstalled = tool.install_status === "Installed";
-              const hasError = typeof tool.install_status === "object";
+              const hookStatus = hookStatuses[tool.id] ?? tool.install_status;
+              const hookInstalled = hookStatus === "Installed";
+              const hasError = typeof hookStatus === "object";
               return (
                 <div
                   key={tool.id}

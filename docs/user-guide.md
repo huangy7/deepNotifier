@@ -4,7 +4,7 @@
 
 ## Introduction
 
-deepNotifier is a desktop notification daemon for developers. It receives notifications via Webhooks (push) and polling (pull), and provides sound, voice announcement, scrolling marquee, and toast popup alerts. Built-in Pomodoro timer and task management help you stay focused without missing important notifications.
+deepNotifier is a desktop notification daemon for developers. It receives notifications via Webhooks (push), polling (pull), and Agent Hooks, and provides sound, voice announcement, scrolling marquee, and toast popup alerts. Agent Hooks connect tools such as Claude Code and Codex to report task completion and approval timeouts. Built-in Pomodoro timer and task management help you stay focused without missing important notifications.
 
 **Supported platforms**: Windows / macOS / Linux / Android (iOS: build it yourself)
 
@@ -22,6 +22,10 @@ Download the installer for your platform from the [Releases](https://github.com/
 | macOS | `.dmg` |
 | Linux | `.deb` / `.rpm` / `.AppImage` |
 
+### Uninstallation
+
+Windows graphical uninstallers ask whether to remove Agent Hooks. Choose **Yes** to remove deepNotifier-owned entries from CLI configurations and plugins, or **No** to keep them. Upgrades do not prompt, and silent uninstallation keeps Hooks by default. If any Hook cannot be fully removed, the uninstaller names the affected CLI without blocking application removal.
+
 ### Launch
 
 After installation, double-click the app icon to launch. The app appears in the system tray, and the main window opens automatically.
@@ -36,13 +40,13 @@ The tray menu provides three options:
 ## Main Interface Overview
 
 ```
-┌──────────────────────────────────────────────────┐
-│  📻 deepNotifier │ [Mode]               ─  □  ✕  │  ← custom title bar
-├────────┬─────────────────────────────────────────┤
-│ Notification Center │                             │
-│ Todo Tasks │             Content Area             │
-│ Settings   │                                       │
-└────────┴─────────────────────────────────────────┘
+┌────────────────┬──────────────────────────────────────────────┐
+│ deepNotifier   │ [Mode]                               ─  □  ✕ │
+├────────────────┼──────────────────────────────────────────────┤
+│ Notifications  │                                              │
+│ Todo Tasks     │                 Content Area                 │
+│ Settings       │                                              │
+└────────────────┴──────────────────────────────────────────────┘
 ```
 
 - **Left navigation bar**: entries to the three pages — Notification Center, Todo Tasks, Settings
@@ -59,6 +63,7 @@ The home page shows recent notifications in reverse chronological order. New not
 - **Search**: search notification titles and content
 - **Filters**: filter by severity, source, or date range
 - **Clear All**: delete all notification history
+- **Popup state**: notifications that actually displayed a desktop popup start as **Popup not clicked**. Opening the details from either the popup or Notification Center changes the state to **Viewed** in real time and sends an `opened` receipt. “Viewed” means the notification was actively opened, not that the full content was read
 
 ---
 
@@ -138,9 +143,9 @@ Periodically fetches data from specified HTTP endpoints, detects changes via con
    - **Request Headers**: custom HTTP headers
    - **POST Body**: request payload (for POST method)
 
-### Method 3: CLI Hook (AI Coding Assistants)
+### Method 3: Agent Hook (AI Coding Assistants)
 
-Injects hook configurations into CLI AI assistants so their events are pushed to deepNotifier and shown as normal notifications (toast / marquee / sound).
+Injects hook configurations into AI coding Agents so their events are pushed to deepNotifier and shown as normal notifications (toast / marquee / sound).
 
 **Supported tools**: Claude Code, Codex, OpenCode, Gemini CLI, Google Antigravity (App / CLI / IDE), Kiro, CodeBuddy, WorkBuddy (desktop), Qoder, Kimi Code, DeepSeek Harness (dsh).
 
@@ -152,58 +157,58 @@ Injects hook configurations into CLI AI assistants so their events are pushed to
 
 #### How It Works
 
-1. deepNotifier writes hook entries into each CLI tool's own config file (e.g. `~/.claude/settings.json`, `~/.codex/config.toml`)
-2. When an event fires inside the CLI, the hook POSTs it to `http://localhost:<port>/hook/cli`
+1. deepNotifier writes hook entries into each Agent's own config file (e.g. `~/.claude/settings.json`, `~/.codex/config.toml`)
+2. When an event fires inside the Agent, the hook POSTs it to `http://localhost:<port>/hook/cli`
 3. deepNotifier turns it into a notification through your configured channels
 
-Notification titles always contain the CLI name, with optional project name and latest prompt controlled by separate switches. If no prompt has been captured yet, the prompt portion is omitted. Multiline prompts are collapsed to one line and long prompts are truncated; prompt-capture events do not raise notifications themselves. Reinstall the CLI's Hook and restart that CLI after upgrading to this behavior.
+Notification titles always contain the Agent name, with optional project name and latest prompt controlled by separate switches. If no prompt has been captured yet, the prompt portion is omitted. Multiline prompts are collapsed to one line and long prompts are truncated; prompt-capture events do not raise notifications themselves. Reinstall the Agent's Hook and restart that Agent after upgrading to this behavior.
 
 #### Configuration Steps
 
-1. Go to **Settings → CLI Hook**, which opens on the **CLI Connections** tab
-2. The top **Enable CLI Hook Notifications** switch controls whether CLI event alerts are received
-3. In the **CLI Tools** list, review the independent badges (CLI ✓/✗ = detected/missing; Hook ✓/—/! = connected/not connected/error), then:
+1. Go to **Settings → Agent Hook**, which opens on the **Agent Connections** tab
+2. The top **Enable Agent Hook Notifications** switch controls whether Agent event alerts are received
+3. In the **Agent Tools** list, review the independent badges (Agent ✓/✗ = detected/missing; Hook ✓/—/! = connected/not connected/error), then:
    - Click **Install** / **Uninstall** on a single tool, or
    - Select multiple tools and use **Install Selected**; **Uninstall All** removes every injected Hook
 4. Individual and batch installation enable Hook notifications; the tool detail shows its **config file path** and **events injected**
-5. Switch to **CLI Alerts** to configure event alerts, notification content, and approval timeouts
+5. Switch to **Agent Alerts** to configure event alerts, notification content, and approval timeouts
 
 #### Automatic Discovery and Reminders
 
-deepNotifier recognizes supported CLIs through commands on PATH and their configuration directories; WorkBuddy desktop is also detected through its standard installation paths. The first scan runs about 10 seconds after startup, followed by one scan per hour. Opening **Settings → CLI Hook** triggers an immediate rescan.
+deepNotifier recognizes supported CLIs through commands on PATH and their configuration directories; WorkBuddy desktop is also detected through its standard installation paths. The first scan runs about 10 seconds after startup, followed by one scan per hour. Opening **Settings → Agent Hook** triggers an immediate rescan.
 
-When an installed CLI does not have its Hook configured, a combined reminder card appears:
+When an installed Agent does not have its Hook configured, a combined reminder card appears:
 
-- **Install Hook**: enables Hook support, installs the selected CLI Hooks, and opens their settings after success.
+- **Install Hook**: enables Hook support, installs the selected Agent Hooks, and opens their settings after success.
 - **Later**: suppresses the reminder for 7 days.
-- **Don't remind**: permanently disables proactive reminders for that CLI, including after uninstalling and reinstalling it.
-- Clicking the card itself opens **Settings → CLI Hook** and highlights the corresponding CLI entries.
+- **Don't remind**: permanently disables proactive reminders for that Agent, including after uninstalling and reinstalling it.
+- Clicking the card itself opens **Settings → Agent Hook** and highlights the corresponding Agent entries.
 
 #### Event Notifications
 
-Under **Settings → CLI Hook → CLI Alerts**, three consistent event cards cover **Task Completed (Stop)**, **Needs Attention (Notification)**, and **Approval Timeout**. Each provides independent **popup / sound / marquee** switches. A channel fires only when both its global switch under **Settings → Notification Alerts** and its event switch here are enabled; globally disabled channels are labelled, and the header links directly to the global settings. The rules apply to every connected CLI, but Notification only fires for CLIs that emit that event (currently Antigravity and DeepSeek do not).
+Under **Settings → Agent Hook → Agent Alerts**, three consistent event cards cover **Task Completed (Stop)**, **Needs Attention (Notification)**, and **Approval Timeout**. Each provides independent **popup / sound / marquee** switches. A channel fires only when both its global switch under **Settings → Notification Alerts** and its event switch here are enabled; globally disabled channels are labelled, and the header links directly to the global settings. The rules apply to every connected Agent, but Notification only fires for Agents that emit that event (currently Antigravity and DeepSeek do not).
 
 Approval Timeout is enabled from its card header. Once enabled, set a 5–3600 second delay and its delivery channels. Sound selection and preview move to a separate row to avoid layout shifts. Every event card has **Test Alert**, which uses the real delivery pipeline and records the test in notification history. Popup duration, sound volume, TTS, and marquee appearance remain centralized under Notification Alerts:
 
 | Event | When it fires |
 |-------|---------------|
-| **Stop** | The CLI finishes a turn |
-| **Notification** | The CLI raises a notification that needs your attention |
+| **Stop** | The Agent finishes a turn |
+| **Notification** | The Agent raises a notification that needs your attention |
 
 #### Notification Content
 
-Use the switches under **Settings → CLI Hook → CLI Alerts → Notification Content** to choose which context appears in titles. A live title preview updates immediately when either switch changes:
+Use the switches under **Settings → Agent Hook → Agent Alerts → Notification Content** to choose which context appears in titles. A live title preview updates immediately when either switch changes:
 
 - **Project Name**: show the event's project name or the final segment of its project path; off by default.
 - **Latest Prompt**: show the latest user prompt, collapsed to one line and truncated; on by default.
 
-The CLI name is always shown. With both switches off, the title contains only the CLI name. The body remains the event message or default event description.
+The Agent name is always shown. With both switches off, the title contains only the Agent name. The body remains the event message or default event description.
 
 #### Approval Timeout Alert
 
-CLI tools pause and wait for your approval before running commands. Enable "Approval Timeout Alert" and set a duration (seconds): if an approval stays pending longer than that, deepNotifier alerts you.
+Agent tools pause and wait for your approval before running commands. Enable "Approval Timeout Alert" and set a duration (seconds): if an approval stays pending longer than that, deepNotifier alerts you.
 
-> Clicking the body of a toast card focuses the terminal the notification came from.
+> Clicking the body of a toast card opens a standalone detail window without opening the deepNotifier main window. Clicking ✕ only dismisses the card. Source-process focusing is currently disabled.
 
 ---
 
@@ -244,7 +249,7 @@ When a notification arrives, an in-app Bitbucket-style popup card appears in the
 - Light blue background (`#DEEBFF`), semi-transparent (the opacity reuses the marquee opacity setting)
 - Pure SVG severity icons: Info / Warning / Critical
 - Shown in the corner of the screen work area, without covering the taskbar
-- Multiple notifications are automatically queued and shown in turn; click ✕ to close manually
+- Multiple notifications are automatically queued and shown in turn; click the body for full details or ✕ to close manually
 
 Popup display duration is configured per severity level (**Settings → Notification Alerts → Popup Notifications**):
 
@@ -419,7 +424,7 @@ The mobile client keeps the core experience:
 
 On Android, open **Settings → Notification Alerts** to enable voice announcements, select an engine and preview it. System TTS uses the device's installed speech engine and voice data. Selecting Kokoro before its package is installed opens a confirmation dialog; the approximately 132 MB archive is downloaded only after confirmation. Installation state, download progress and errors are shown in the same section. Both engines follow the app volume and DND state, and remote WebSocket alerts use the same speech path as local events.
 
-The mobile client uses bottom navigation and a simplified settings hierarchy. Desktop-only features are not available: local Webhook/Todo listeners, notification/todo polling, Pomodoro, app-specific DND schedules, scrolling marquee, toast popup cards, CLI Hook management and custom sounds. CLI alerts produced by a desktop can still be relayed to mobile through the remote server. Mobile startup ignores any enabled local listeners or pollers left in a migrated desktop configuration.
+The mobile client uses bottom navigation and a simplified settings hierarchy. Desktop-only features are not available: local Webhook/Todo listeners, notification/todo polling, Pomodoro, app-specific DND schedules, scrolling marquee, toast popup cards, Agent Hook management and custom sounds. Agent alerts produced by a desktop can still be relayed to mobile through the remote server. Mobile startup ignores any enabled local listeners or pollers left in a migrated desktop configuration.
 
 ### How It Works
 
@@ -428,45 +433,80 @@ The mobile app actively connects to an alert server you run yourself (protocol: 
 - **Foreground**: alerts arrive in real time over WebSocket
 - **Background**: the operating system may suspend the app and its WebSocket. The standard mobile build currently requires returning to the foreground to reconnect and catch up.
 
-The native FCM/APNs background bridge is still a template under `src-tauri/mobile-bridge/`; it is not included in the standard Android APK. Do not rely on the current APK for killed-process delivery. Completing background delivery requires Firebase/APNs credentials, native bridge integration and server-side push support.
+`src-tauri/mobile-bridge/` provides native push adapters for FCM, Huawei, Honor, Xiaomi, OPPO, vivo, and Meizu, but the standard Android APK does not include every vendor SDK by default. Killed-process delivery requires provider accounts, app review, native bridge integration, and server-side push credentials.
 
-Protocol outline for the current foreground client: `POST /api/v1/devices` to register → WebSocket `/api/v1/ws?token=...` for the live channel → `GET /api/v1/events` for catch-up.
+Client authentication, device registration, catch-up, unregistration, and push-token updates all use WSS `/api/v1/ws`; no client REST endpoints are used.
 
 ### Installation
 
 | Platform | Notes |
 |----------|-------|
-| Android | Dev APK (debug-signed): allows cleartext HTTP for LAN debugging; release builds disallow cleartext HTTP, so the server needs TLS |
+| Android | Every build requires WSS for client business traffic; LAN testing also needs TLS on the server or reverse proxy |
 | iOS | Build it yourself on macOS (see the [build guide](build-guide.md)) |
 
 ### Remote WebSocket Subscription
 
-With a remote subscription, **deepNotifier actively connects to a server that you deploy**, and that server pushes alerts over the persistent connection. On desktop, go to **Settings → Notification Subscription → Remote WebSocket Subscription**; mobile shows the same configuration directly under **Settings → Notification Subscription**. deepNotifier does not include a hosted cloud service: remote developers must deploy their own server. See [protocol-v1.md](https://github.com/najiejune/deepNotifier/blob/main/docs/protocol-v1.md) for the complete field contract.
+With a remote subscription, **deepNotifier actively connects to a server that you deploy**, and that server pushes alerts over the persistent connection. On desktop, go to **Settings → Notification Subscription → Remote WebSocket Subscription**; mobile shows the same configuration directly under **Settings → Notification Subscription**. deepNotifier does not include a hosted cloud service: remote developers must deploy their own server. See [protocol-v1.en.md](https://github.com/najiejune/deepNotifier/blob/main/docs/protocol-v1.en.md) for the complete field contract, or open **Settings → Help & About → Protocol v1** to read the offline document or open its local Markdown file.
 
 #### 1. Connect from deepNotifier
 
-1. Enter the **Server URL**: use `https://alert.example.com` or `wss://alert.example.com` for a public server, or `http://192.168.1.10:3930` for LAN testing.
-2. Enter the server root URL; **do not append** `/api/v1/ws`. The app accepts `http/https/ws/wss`, converts between REST and WebSocket schemes automatically, and tolerates a trailing `/`.
-3. Click **Save & Connect**. The app connects to `/api/v1/ws` without a token, waits for `auth_required`, then opens the dialog for the server-selected `token` or `basic` flow.
-4. After authentication, the app registers the device, saves `device_id` and `ws_token`, and opens the authenticated connection. The page shows connection state, device ID, and the username/display name returned by the server.
-5. **Auto Connect** reconnects at app launch; mobile also reconnects when returning to the foreground. You can disconnect or unregister the device at any time.
+1. Enter the **Server URL** at the top, for example `wss://alert.example.com` or `wss://192.168.1.10:3930`. TLS is required in every environment; cleartext HTTP/WS is rejected.
+2. Enter the server root URL; **do not append** `/api/v1/ws`. An `https://` address is normalized to `wss://`, and a trailing `/` is optional.
+3. Click **Add Server**. The app connects to `/api/v1/ws` without a token, waits for `auth_required`, then opens the dialog for that server's selected `token` or `basic` flow.
+4. Authentication and registration reuse the same WSS connection. The app saves `device_id` and `ws_token`, and the server binds the current connection without another reconnect. Each server card independently shows connection state, device ID, username, display name and errors.
+5. Repeat these steps to add multiple servers. URLs, authentication methods, API tokens, device credentials, reconnection and catch-up watermarks are isolated per server; connecting or disconnecting one does not affect the others.
+6. **Auto Connect** reconnects every registered server at startup; mobile also reconnects them after returning to the foreground. You can connect, disconnect, reauthenticate or remove each server independently. Removal attempts to unregister that device and deletes its local credentials.
+7. Click **Edit Address** to change a server URL directly. Saving disconnects the old server, clears its device credentials, and discovers the authentication method from the new address. The custom CA is retained. If the new address uses a different certificate, click **Replace Certificate** and select the new PEM root CA; the old certificate is replaced only after the new file passes validation.
 
-> Use HTTPS/WSS in production. Android release builds disallow cleartext HTTP/WS; use a debug build for cleartext LAN testing. Desktop and mobile clients use the same server protocol.
+**One-command add or overwrite**: specify both the server URL and CA file in a terminal:
 
-#### 2. Server endpoints to implement
+```powershell
+# Default per-user NSIS path; the MSI default is C:\Program Files\deepNotifier\deep-notifier.exe
+$exe = "$env:LOCALAPPDATA\deepNotifier\deep-notifier.exe"
+& $exe --add-server "wss://192.168.1.10:3930" --ca-cert "C:\certs\deepnotifier-ca.pem"
+```
 
-| Endpoint | Requirement | Purpose |
-|----------|-------------|---------|
-| `GET /api/v1/ws` | Required | Advertise authentication on an unauthenticated connection; send hello, notifications and heartbeats on an authenticated one |
-| `POST /api/v1/devices` | Required | Register a device with `Authorization: Bearer <api_token>` and issue a `ws_token` |
-| `POST /api/v1/auth/token` | Required for `basic` | Exchange HTTP Basic credentials for an `api_token` |
-| `GET /api/v1/events?since=<rfc3339>` | Required in production | Catch up after reconnect, returning at most 200 events in chronological order |
-| `DELETE /api/v1/devices/{device_id}` | Recommended | Unregister a device and revoke its credentials |
-| `POST /api/v1/devices/{device_id}/push-token` | For native push | Update the FCM token |
-| `GET /healthz` | Recommended | Health check |
+You can also pass the complete CA directly as Base64 without a temporary file. PowerShell example:
+
+```powershell
+$exe = "$env:LOCALAPPDATA\deepNotifier\deep-notifier.exe" # For MSI, use C:\Program Files\deepNotifier\deep-notifier.exe
+$caBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\certs\deepnotifier-ca.pem"))
+& $exe --add-server "wss://192.168.1.10:3930" --ca-pem-base64 $caBase64
+```
+
+Use exactly one of `--ca-cert` and `--ca-pem-base64`, not both. The decoded PEM is validated in the same way. CMD limits a command to about 8191 characters, while PowerShell invoking an exe is ultimately limited by Windows to 32767 characters; use a file path for large certificate chains.
+
+The URL and CA are validated first. If the address already exists, the terminal asks for overwrite confirmation. Overwriting preserves the server ID but replaces the CA and clears old credentials. Append `--yes` to skip confirmation and force the overwrite. A running app executes the command through a loopback-only local channel and returns the actual success or failure message to the terminal; otherwise the app starts and applies it. After authentication discovery, the app immediately shows its main window and the matching authentication dialog, then connects as soon as you complete it.
+
+**Self-signed certificates and private CAs on an internal network**: if the HTTPS/WSS handshake fails because the certificate is untrusted, the server configuration remains available. Under **TLS CA Certificate**, import or replace an existing **PEM root CA certificate** (usually `.pem`, `.crt` or `.cer`). To generate a new bundle, use the independent **Self-Signed Certificate Tool** on the same page and enter a hostname or IP. It does not change any server configuration:
+
+| File | Purpose |
+|------|---------|
+| `deepnotifier-ca.pem` | Private root CA trusted by the client; download and keep it, then import it manually into a server when needed |
+| `deepnotifier-server.pem` | Server certificate for the server or a TLS reverse proxy such as Nginx |
+| `deepnotifier-server-key.pem` | Matching private key; deploy only on the server and keep it secret |
+
+Generated results exist only in the current page's memory and are cleared on restart. Download each of the three files and keep it yourself; exports never overwrite existing files, and downloaded files are not deleted on restart. CA and server certificate validity can be set independently from 1 to 36500 days (defaults: 3650 and 825 days respectively); the server certificate cannot outlive the CA. The private key is never saved in deepNotifier's configuration. After deploying the server certificate and key, import the root CA into the relevant server and click **Reauthenticate**, or reconnect if already registered. The custom CA supplements the system roots only for deepNotifier's authentication, registration, catch-up and WebSocket traffic. It does not modify the OS certificate store or disable certificate/hostname verification. For an existing certificate, ensure its SAN contains the hostname or IP used in the URL.
+
+Credential recovery is automatic where possible. After a WebSocket handshake 401/403 or an `auth_required` message with a `reason`, the app reauthenticates and registers over WSS with the existing API token, replacing its `ws_token`. Only an `unauthorized` response during authentication or catch-up opens this page for user authentication. An explicit `device_revoked` or `credentials_revoked` message stops reconnecting and never automatically registers again. Ordinary network failures do not open the dialog.
+
+> HTTPS/WSS is always required between deepNotifier and the server entry point. A backend may listen on local HTTP only, but Nginx or another reverse proxy must load the server certificate and key, provide TLS externally, and forward WebSocket Upgrade correctly. Desktop and mobile enforce the same restriction.
+
+#### 2. Server messages to implement
+
+| Message | Requirement | Purpose |
+|---------|-------------|---------|
+| `auth_required` / `authenticate` | Required | Advertise and complete token or username/password authentication over WSS |
+| `register_device` / `device_registered` | Required | Register on the same WSS, issue `ws_token`, and bind the current connection |
+| `catch_up` / `events` | Required in production | Return at most 200 events in chronological order with optional per-device interaction state |
+| `unregister_device` / `operation_succeeded` | Recommended | Client-initiated device unregistration |
+| `update_push_token` / `operation_succeeded` | For native push | Update an FCM or domestic-vendor token with its `push_provider` |
+| `device_revoked` / `credentials_revoked` | Recommended | Server-initiated revocation; clients stop reconnecting |
+| `ping` / `pong` | Recommended | Heartbeat only; not proof of authentication state |
+| `GET /healthz` | Deployment only | Optional infrastructure health check, not a WSS business message |
 | `POST /push` | Demo only | Simulate a business event; not part of the formal client protocol |
 
-Every protocol JSON message contains `"v": 1`; timestamps use RFC 3339 with a timezone. The API token is user-level credentials, while `ws_token` is device-level credentials; do not interchange them.
+Every protocol JSON message contains `"v": 1`; timestamps use RFC 3339 with a timezone. `request_id` correlates requests and responses, while errors use `error.code` and `retryable`. The API token is user-level credentials, while `ws_token` is device-level credentials; do not interchange them.
 
 #### 3. Initial authentication and device registration
 
@@ -476,43 +516,40 @@ Every protocol JSON message contains `"v": 1`; timestamps use RFC 3339 with a ti
 { "v": 1, "type": "auth_required", "method": "token" }
 ```
 
-The user enters an API token issued by your server. The client does not choose the authentication method itself; the server must advertise only a flow it supports.
+The user enters the server-issued API token, and the app sends `authenticate` on the same WSS. With `method: "basic"`, username and password are sent over that WSS instead; the password is used only for this exchange and is never saved.
 
-**Username/password authentication**: send `{ "v": 1, "type": "auth_required", "method": "basic" }` instead and implement the token-exchange endpoint. The password is used only for this request and is not saved in deepNotifier's configuration:
-
-```bash
-curl -X POST https://alert.example.com/api/v1/auth/token \
-  -u alice:secret
-```
+Registration reuses the current WSS connection:
 
 ```json
-{ "api_token": "user-api-token" }
-```
-
-The app then calls device registration. It sends this request automatically; remote developers can also use it to test the endpoint independently:
-
-```bash
-curl -X POST https://alert.example.com/api/v1/devices \
-  -H "Authorization: Bearer user-api-token" \
-  -H "Content-Type: application/json" \
-  -d '{"platform":"android","name":"Pixel 8"}'
+{
+  "v": 1,
+  "type": "register_device",
+  "request_id": "req-register-1",
+  "platform": "android",
+  "push_provider": "huawei",
+  "push_token": "...",
+  "name": "Pixel 8"
+}
 ```
 
 Example success response:
 
 ```json
 {
+  "v": 1,
+  "type": "device_registered",
+  "request_id": "req-register-1",
   "device_id": "dev_x7f3a9",
   "ws_token": "wst_4b8c...",
   "user": { "username": "alice", "display_name": "Alice" }
 }
 ```
 
-The `user` object is optional; when present, the app displays `username` and `display_name`. Return `401` for failed authentication, `400` for malformed requests, and `200` for successful registration. A server should persist the device-user relationship and issue unguessable, revocable WebSocket tokens.
+The `user` object is optional. Errors use `error.code`, a redacted `message`, and `retryable`, not business REST status codes. A server should persist the device-user relationship and issue unguessable, revocable WebSocket tokens.
 
 #### 4. Open the live channel and push notifications
 
-The app reconnects with the `ws_token` from registration:
+The current WSS connection is bound after registration. The saved `ws_token` is used only for subsequent reconnections:
 
 ```text
 wss://alert.example.com/api/v1/ws?token=wst_4b8c...
@@ -521,10 +558,10 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 After validating the token, the server must send `hello` first:
 
 ```json
-{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0 }
+{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration"] }
 ```
 
-The client answers with its own `hello`. The server then sends `{ "v": 1, "type": "ping", "ts": 1700000000 }` every 25 seconds; the client returns `pong` with the same `ts`. The server may disconnect after two unanswered heartbeats.
+The client answers with its own `hello` and `capabilities`. Only extensions supported by both sides are enabled; omission means a legacy peer with no extension support. The server then sends `{ "v": 1, "type": "ping", "ts": 1700000000 }` every 25 seconds; the client returns `pong` with the same `ts`. The server may disconnect after two unanswered heartbeats.
 
 When an alert occurs, send it to that user's online devices:
 
@@ -546,11 +583,13 @@ When an alert occurs, send it to that user's online devices:
 }
 ```
 
-`id` must be globally unique and is used for client-side deduplication. `severity` must be `Info`, `Warning`, or `Critical`; `url` may be omitted or `null`. Todo notifications use `event_type: "todo"` with a `todo` object as described under **Todo Notifications**.
+`id` must be globally unique and is used for client-side deduplication. `severity` must be `Info`, `Warning`, or `Critical`; `url` may be omitted or `null`. Optional `expires_at` sets an RFC 3339 expiry: expired events remain in history but produce no popup, sound, or marquee. Todo notifications use `event_type: "todo"` with a `todo` object as described under **Todo Notifications**.
+
+When the user explicitly opens or dismisses a notification, a server advertising `notification_feedback` receives a `notification_feedback` message with `event_id`, `action: "opened"` or `"closed"`, and `occurred_at`. Timeouts and programmatic closure emit no feedback. Persist state by `(device_id, event_id)` to stop duplicate reminders and return `opened_at` / `closed_at` in `event.device_state` during catch-up. Handled events are stored without another strong reminder.
 
 #### 5. Server demos in multiple languages
 
-The repository includes **Rust, Go, Node.js, Python, Java, C#, C++, and C** versions. Each demonstrates authentication discovery, token/basic endpoints, device registration, WebSocket connections, and `/push` broadcasting. Token authentication is the default; set `DEMO_AUTH_METHOD=basic` to advertise username/password authentication instead.
+The repository includes **Rust, Go, Node.js, Python, Java, C#, C++, and C** versions. Each demonstrates WSS authentication discovery, token/basic authentication, device registration, current-connection binding, and `/push` broadcasting. Token authentication is the default; set `DEMO_AUTH_METHOD=basic` to advertise username/password authentication instead. The Rust demo listens on `3930` by default; set `DEMO_PORT` to run multiple local demos with different authentication methods.
 
 | Language | Source | Dependencies and startup |
 |----------|--------|--------------------------|
@@ -565,25 +604,44 @@ The repository includes **Rust, Go, Node.js, Python, Java, C#, C++, and C** vers
 
 On desktop, **Remote WebSocket Subscription → Server Implementation Examples** also lets you switch languages and copy the complete source.
 
-> **Demo limitations**: examples listen on `0.0.0.0:3930`, accept any non-empty token/basic credentials and WebSocket token, use a fixed device ID, and broadcast to every connection. They intentionally omit real user verification, device/event persistence, catch-up, FCM/APNs and TLS. Do not expose them unchanged to the public internet. `/push` is only a test entry point; production delivery should be called internally by your authenticated business service.
+> **Demo limitations**: examples listen on `0.0.0.0:3930` by default, accept any non-empty token/basic credentials and WebSocket token, use a fixed device ID, and broadcast to every connection. The Rust demo also provides in-memory catch-up, capability negotiation, interaction feedback and expiry; other language demos retain the basic push flow. None implements real user verification, device/event persistence, FCM/APNs or TLS. Do not expose them unchanged to the public internet. `/push` is only a test entry point; production delivery should be called internally by your authenticated business service.
 
 #### 6. Local integration and push test
 
 Using Rust as an example, run this from the repository root on your computer:
 
 ```bash
-cargo run -p dn-core --example demo_server
+DEMO_PORT=3931 cargo run -p dn-core --example demo_server
 ```
 
-Alternatively, start another language using the table above. Then in deepNotifier:
+Alternatively, start another language using the table above. The demos do not implement TLS, so use Nginx to expose the local port `3931` as HTTPS/WSS on port `3930`:
 
-1. Set the server URL to `http://<computerIP>:3930`; a desktop client on the same machine can use `http://127.0.0.1:3930`.
-2. Enter any non-empty token, or any non-empty username and password in basic mode.
-3. Confirm that the state becomes **Online** and the page shows `demo-device`, `demo-user`, and `Demo User`.
-4. Call the demo `/push` endpoint:
+```nginx
+server {
+    listen 3930 ssl;
+    ssl_certificate     /path/to/deepnotifier-server.pem;
+    ssl_certificate_key /path/to/deepnotifier-server-key.pem;
+    location / {
+        proxy_pass http://127.0.0.1:3931;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+    }
+}
+```
+
+Then in deepNotifier:
+
+1. Add `https://<computerIP>:3930` as the server URL. The initial certificate failure is expected and the configuration remains available.
+2. Enter the computer IP in the independent **Self-Signed Certificate Tool**, generate a bundle, and download all three files. The tool does not configure any server automatically.
+3. Place the downloaded server certificate and private key at the Nginx paths above and reload Nginx. Return to the server card, click **Import Certificate** or **Replace Certificate**, and select the downloaded `deepnotifier-ca.pem`.
+4. Click **Reauthenticate**. Enter any non-empty token, or any non-empty username and password in basic mode.
+5. Confirm that the state becomes **Online** and the page shows `demo-device`, `demo-user`, and `Demo User`.
+6. Call the demo `/push` endpoint:
 
 ```bash
-curl -X POST http://<computerIP>:3930/push \
+curl -X POST http://127.0.0.1:3931/push \
   -H "Content-Type: application/json" \
   -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info","event_type":"deploy.finished","url":"https://ci.example.com/build/42"}'
 ```
@@ -592,16 +650,24 @@ curl -X POST http://<computerIP>:3930/push \
 
 #### 7. Catch-up and production checklist
 
-When `hello.missed_events` is greater than zero, the app calls `GET /api/v1/events?since=<last local event timestamp>`, merges events by `event.id`, and retrieves at most 200 missed events per request. The server must retain events while devices are offline and isolate data by device or user.
+When `hello.missed_events` is greater than zero, the app sends `catch_up` on the current WSS with the last local timestamp and `device_id`; the server returns `events` with the same `request_id`. Events are deduplicated by `event.id`, with at most 200 per response. The server must retain offline events and isolate data by device or user. With `backfill_state`, opened/closed events include `device_state`; the client stores them without another reminder.
 
 Before production deployment, at minimum:
 
 - Use HTTPS/WSS and validate API tokens, Basic credentials, and every WebSocket device token. Never trust a user identity supplied by the client.
 - Generate tokens with a secure random source, store hashes, and support expiry, revocation and device unregistration. Never log passwords.
-- Persist connections and offline events per user/device; implement event catch-up, unique IDs and deduplication. Use `ack` for delivery metrics if needed.
+- Persist connections and offline events per user/device; implement event catch-up, unique IDs and deduplication. Use `ack` for delivery metrics and explicit open/close feedback to stop duplicate reminders.
 - Implement 25-second heartbeats and timeout cleanup. Configure WebSocket Upgrade and read timeouts on proxies such as Nginx.
 - Limit request/message sizes, and protect `/push` or internal delivery with authentication, authorization and rate limiting.
 - Standard mobile builds still require a separate FCM/APNs native bridge for background or killed-process delivery; WebSocket delivery is not a substitute for native push.
+
+---
+
+## Check for Updates
+
+On desktop, open **Settings → Help & About → Check for Updates** and click the button to check manually. When a new version is available, the app shows its version and release notes; nothing is downloaded until you click **Download & Install**. Tauri verifies the installer signature before installation. Windows normally exits and restarts automatically; on other desktop platforms, follow the restart prompt.
+
+Update endpoints and the public key are embedded at build time and cannot be changed in the UI or `config.toml`. Network errors are reported as check failures rather than “latest version”. Mobile does not provide this feature. See the [update protocol](https://github.com/najiejune/deepNotifier/blob/main/docs/update-protocol.en.md) for the server API and signing workflow.
 
 ---
 
@@ -663,4 +729,4 @@ A: Not with the standard mobile build at present. The current app receives over 
 
 ### Q: The connection status stays "Offline"?
 
-A: Check in order: 1) the server URL and API token are correct; 2) the phone and the server can reach each other (same LAN, firewall allows it); 3) you are not using a release build against a cleartext HTTP URL (release builds block cleartext HTTP — use the debug build or configure TLS on the server).
+A: Check in order: 1) the URL uses `https://` or `wss://` and the API token is correct; 2) the phone and server can reach each other (same LAN, firewall allows it); 3) the certificate is deployed on the server or reverse proxy, its SAN contains the current hostname/IP, and the client trusts the corresponding root CA. Every build rejects cleartext HTTP/WS.

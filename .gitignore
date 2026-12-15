@@ -50,3 +50,7 @@ Thumbs.db
 /.icon-work/
 /winlist.txt
 /toast-test.json
+
+
+# Local build-time deployment settings (never commit)
+/deploy.local/

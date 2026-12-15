@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Server, Webhook } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { useI18n } from "@/i18n";
@@ -24,7 +25,13 @@ export function SubscriptionSettings({
 }: Props) {
   const t = useI18n();
   const { isMobile } = usePlatform();
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<SubscriptionTab>("webhook");
+
+  useEffect(() => {
+    if (searchParams.has("server")) setActiveTab("websocket");
+  }, [searchParams]);
+
   const tabs = [
     { id: "webhook" as const, label: t.settings.subscription.localWebhook, icon: Webhook },
     { id: "websocket" as const, label: t.settings.subscription.remoteWebSocket, icon: Server },

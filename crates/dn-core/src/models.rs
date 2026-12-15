@@ -7,6 +7,15 @@
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
+pub const CAP_NOTIFICATION_FEEDBACK: &str = "notification_feedback";
+pub const CAP_BACKFILL_STATE: &str = "backfill_state";
+pub const CAP_EXPIRATION: &str = "expiration";
+pub const CLIENT_CAPABILITIES: &[&str] = &[
+    CAP_NOTIFICATION_FEEDBACK,
+    CAP_BACKFILL_STATE,
+    CAP_EXPIRATION,
+];
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoEvent {
     #[serde(default)]
@@ -16,6 +25,16 @@ pub struct TodoEvent {
     pub due_date: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub completed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDeviceState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at: Option<DateTime<Local>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closed_at: Option<DateTime<Local>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub popup_shown: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +52,22 @@ pub struct NotificationEvent {
     pub pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<TodoEvent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<DateTime<Local>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_state: Option<NotificationDeviceState>,
+}
+
+impl NotificationEvent {
+    pub fn is_expired_at(&self, now: DateTime<Local>) -> bool {
+        self.expires_at.is_some_and(|expires_at| expires_at <= now)
+    }
+
+    pub fn was_handled(&self) -> bool {
+        self.device_state
+            .as_ref()
+            .is_some_and(|state| state.opened_at.is_some() || state.closed_at.is_some())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

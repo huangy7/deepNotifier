@@ -19,13 +19,7 @@ pub fn get_app_info(app: AppHandle) -> AppInfo {
     }
 }
 
-#[tauri::command]
-pub fn open_user_guide(app: AppHandle, language: String) -> Result<(), String> {
-    let filename = if language == "zh" {
-        "user-guide.zh-CN.md"
-    } else {
-        "user-guide.md"
-    };
+fn open_bundled_document(app: &AppHandle, filename: &str, label: &str) -> Result<(), String> {
     let path = app
         .path()
         .resource_dir()
@@ -33,11 +27,31 @@ pub fn open_user_guide(app: AppHandle, language: String) -> Result<(), String> {
         .join("docs")
         .join(filename);
     if !path.is_file() {
-        return Err(format!("User guide not found: {}", path.display()));
+        return Err(format!("{label} not found: {}", path.display()));
     }
     app.shell()
         .open(path.to_string_lossy(), None)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_user_guide(app: AppHandle, language: String) -> Result<(), String> {
+    let filename = if language == "zh" {
+        "user-guide.zh-CN.md"
+    } else {
+        "user-guide.md"
+    };
+    open_bundled_document(&app, filename, "User guide")
+}
+
+#[tauri::command]
+pub fn open_protocol_v1(app: AppHandle, language: String) -> Result<(), String> {
+    let filename = if language == "zh" {
+        "protocol-v1.md"
+    } else {
+        "protocol-v1.en.md"
+    };
+    open_bundled_document(&app, filename, "Protocol v1")
 }
 
 /// Apply the run-on-startup setting to the OS auto-launch registration.

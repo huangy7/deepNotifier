@@ -50,7 +50,7 @@ pub struct AppState {
     pub timer_generation: Arc<std::sync::atomic::AtomicU64>,
     pub todo_store: Arc<RwLock<TodoStore>>,
     pub cli_installed_cache: CliStatusCache,
-    /// Last notification's source process PID — used for click-to-focus
+    /// Last notification's source process PID, retained while click-to-focus is disabled.
     pub pending_pid: Arc<RwLock<Option<u32>>>,
     /// In-flight approval sessions keyed by approval_id (session_id in legacy hooks)
     pub approval_sessions: ApprovalSessions,

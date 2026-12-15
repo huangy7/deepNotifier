@@ -185,6 +185,8 @@ fn spawn_timer_tick(
                 url: None,
                 pid: None,
                 todo: None,
+                expires_at: None,
+                device_state: None,
             };
             let _ = state.notification_tx.send(event).await;
 

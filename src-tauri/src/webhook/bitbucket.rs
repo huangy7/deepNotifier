@@ -196,5 +196,7 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         url,
         pid: None,
         todo: None,
+        expires_at: None,
+        device_state: None,
     })
 }

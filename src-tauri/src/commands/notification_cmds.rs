@@ -49,6 +49,8 @@ pub async fn cli_alert_preview(
         url: None,
         pid: None,
         todo: None,
+        expires_at: None,
+        device_state: None,
     };
     state
         .notification_tx
@@ -57,21 +59,10 @@ pub async fn cli_alert_preview(
         .map_err(|error| format!("Failed to dispatch CLI preview: {error}"))
 }
 
-/// Called when the user clicks a system notification toast.
-/// Focuses the source process window if we stored a PID for the last notification.
+/// Retained for protocol compatibility while notification-to-process focusing is disabled.
 #[cfg(desktop)]
 #[tauri::command]
-pub async fn focus_pending_pid(state: State<'_, AppState>) -> Result<(), String> {
-    let pid = {
-        let mut guard = state.pending_pid.write().await;
-        guard.take()
-    };
-    tracing::info!(?pid, "focus_pending_pid called");
-    if let Some(pid) = pid {
-        window_focus::bring_pid_to_front(pid);
-    } else {
-        tracing::warn!("focus_pending_pid: pending_pid is None — no PID was stored");
-    }
+pub async fn focus_pending_pid(_state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 

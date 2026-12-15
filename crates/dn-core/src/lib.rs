@@ -1,9 +1,12 @@
 pub mod models;
 pub mod protocol;
 
-pub use models::{NotificationEvent, NotificationSource, Severity, TodoEvent};
+pub use models::{
+    NotificationDeviceState, NotificationEvent, NotificationSource, Severity, TodoEvent,
+    CAP_BACKFILL_STATE, CAP_EXPIRATION, CAP_NOTIFICATION_FEEDBACK, CLIENT_CAPABILITIES,
+};
 pub use protocol::{
-    AuthTokenResponse, ClientMessage, DeviceInfo, EventsResponse, Platform, RegisterDeviceRequest,
-    RegisterDeviceResponse, ServerAuthMethod, ServerMessage, UpdatePushTokenRequest, UserInfo,
-    PROTOCOL_VERSION,
+    AuthCredentials, AuthRequiredReason, ClientMessage, DeviceInfo, NotificationFeedbackAction,
+    Platform, PushProvider, RegisterDeviceRequest, RegisterDeviceResponse, ServerAuthMethod,
+    ServerMessage, UpdatePushTokenRequest, UserInfo, PROTOCOL_VERSION,
 };

@@ -4,7 +4,7 @@
 
 ## 简介
 
-deepNotifier 是一款面向开发者的桌面通知守护程序。它支持通过 Webhook（推送）和轮询（拉取）两种方式接收通知，并提供提示音、语音播报、滚动字幕、弹窗通知等提醒方式。内置番茄钟和任务管理功能，帮助你在专注工作的同时不遗漏重要通知。
+deepNotifier 是一款面向开发者的桌面通知守护程序。它支持通过 Webhook（推送）、轮询（拉取）和 Agent Hook 接收通知，并提供提示音、语音播报、滚动字幕、弹窗通知等提醒方式。Agent Hook 可接入 Claude Code、Codex 等开发工具，提醒任务完成和审批超时。内置番茄钟和任务管理功能，帮助你在专注工作的同时不遗漏重要通知。
 
 **支持平台**: Windows / macOS / Linux / Android（iOS 需自行构建）
 
@@ -22,6 +22,10 @@ deepNotifier 是一款面向开发者的桌面通知守护程序。它支持通�
 | macOS | `.dmg` |
 | Linux | `.deb` / `.rpm` / `.AppImage` |
 
+### 卸载
+
+Windows 图形界面卸载时会询问是否同时移除 Agent Hook：选择「是」清理各 CLI 配置和插件中由 deepNotifier 注入的内容；选择「否」保留。升级不会询问，静默卸载默认保留 Hook。无法完全清理时会列出对应 CLI，但不会阻止程序卸载。
+
 ### 启动
 
 安装完成后，双击应用图标启动。应用会出现在系统托盘中，主窗口自动打开。
@@ -36,13 +40,13 @@ deepNotifier 是一款面向开发者的桌面通知守护程序。它支持通�
 ## 主界面概览
 
 ```
-┌──────────────────────────────────────────────────┐
-│  📻 deepNotifier │ [模式]               ─  □  ✕  │  ← 自定义标题栏
-├────────┬─────────────────────────────────────────┤
-│ 通知中心 │                                         │
-│ 待办任务 │             内容区域                      │
-│ 设置    │                                         │
-└────────┴─────────────────────────────────────────┘
+┌────────────────┬──────────────────────────────────────────────┐
+│ deepNotifier   │ [模式]                               ─  □  ✕ │
+├────────────────┼──────────────────────────────────────────────┤
+│ 通知中心       │                                              │
+│ 待办任务       │                   内容区域                   │
+│ 设置           │                                              │
+└────────────────┴──────────────────────────────────────────────┘
 ```
 
 - **左侧导航栏**：通知中心、待办任务、设置三个页面入口
@@ -59,6 +63,7 @@ deepNotifier 是一款面向开发者的桌面通知守护程序。它支持通�
 - **搜索**：按标题或内容搜索
 - **筛选**：按级别、来源或日期范围筛选
 - **清空全部**：删除所有通知记录
+- **弹窗状态**：当时实际弹出桌面弹窗的通知，初始会显示「弹窗未点击」；通过桌面弹窗或通知中心打开详情后，实时更新为「已查看」并发送 `opened` 回执。「已查看」仅表示主动打开过通知，不代表已阅读正文
 
 ---
 
@@ -138,9 +143,9 @@ curl -X POST http://localhost:3927/webhook/custom \
    - **请求头**：自定义 HTTP 头
    - **POST 请求体**：请求内容（POST 方法时填写）
 
-### 方式三：CLI Hook（AI 编程辅助工具）
+### 方式三：Agent Hook（AI 编程辅助工具）
 
-向 CLI AI 辅助工具注入 hook 配置，让它们的事件推送到 deepNotifier，以普通通知（弹窗 / 滚动字幕 / 声音）的形式提醒你。
+向 AI 编程 Agent注入 hook 配置，让它们的事件推送到 deepNotifier，以普通通知（弹窗 / 滚动字幕 / 声音）的形式提醒你。
 
 **支持的工具**:Claude Code、Codex、OpenCode、Gemini CLI、Google Antigravity（App / CLI / IDE）、Kiro、CodeBuddy、WorkBuddy 桌面版、Qoder、Kimi Code、DeepSeek Harness (dsh)。
 
@@ -152,58 +157,58 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 #### 工作原理
 
-1. deepNotifier 向各 CLI 工具自己的配置文件写入 hook 条目（如 `~/.claude/settings.json`、`~/.codex/config.toml`)
-2. CLI 内事件触发时，hook 将其 POST 到 `http://localhost:<端口>/hook/cli`
+1. deepNotifier 向各 Agent 自己的配置文件写入 hook 条目（如 `~/.claude/settings.json`、`~/.codex/config.toml`)
+2. Agent 内事件触发时，hook 将其 POST 到 `http://localhost:<端口>/hook/cli`
 3. deepNotifier 收到后按你配置的提醒方式发出通知
 
-通知标题始终包含 CLI 名称，并可通过「项目名」「最近提示词」两个开关选择附加内容；尚未采集到提示词时不显示提示词部分。多行提示词会压缩为单行并截断过长内容，采集提示词本身不会触发通知。升级到此功能后，需要重新安装对应 CLI 的 Hook 并重启该 CLI。
+通知标题始终包含 Agent 名称，并可通过「项目名」「最近提示词」两个开关选择附加内容；尚未采集到提示词时不显示提示词部分。多行提示词会压缩为单行并截断过长内容，采集提示词本身不会触发通知。升级到此功能后，需要重新安装对应 Agent 的 Hook 并重启该 Agent。
 
 #### 配置步骤
 
-1. 进入 **设置 → CLI Hook**，默认打开「CLI 接入」
-2. 顶部「启用 CLI Hook 通知」控制是否接收 CLI 事件提醒
-3. 在「CLI 工具列表」中查看独立状态（CLI ✓/✗ = 是否检测到工具，Hook ✓/—/! = 已接入/未接入/异常），然后：
+1. 进入 **设置 → Agent Hook**，默认打开「Agent 接入」
+2. 顶部「启用 Agent Hook 通知」控制是否接收 Agent 事件提醒
+3. 在「Agent 工具列表」中查看独立状态（Agent ✓/✗ = 是否检测到工具，Hook ✓/—/! = 已接入/未接入/异常），然后：
    - 点击单个工具的「安装」/「卸载」，或
    - 勾选多个工具，使用「安装所选」批量安装；「卸载全部」用于移除所有已注入的 Hook
 4. 单个或批量安装会启用 Hook 通知；工具详情中可查看其**配置文件路径**和**已注入事件**
-5. 切换到「CLI 提醒」配置事件提醒、通知内容和审批超时
+5. 切换到「Agent 提醒」配置事件提醒、通知内容和审批超时
 
 #### 自动发现与提醒
 
-deepNotifier 通过 PATH 中的命令及对应配置目录识别支持的 CLI，WorkBuddy 桌面版还会检测标准安装路径。启动约 10 秒后进行首次扫描，运行期间每小时扫描一次；打开 **设置 → CLI Hook** 时会立即重新扫描。
+deepNotifier 通过 PATH 中的命令及对应配置目录识别支持的 CLI，WorkBuddy 桌面版还会检测标准安装路径。启动约 10 秒后进行首次扫描，运行期间每小时扫描一次；打开 **设置 → Agent Hook** 时会立即重新扫描。
 
-发现已安装但尚未配置 Hook 的 CLI 时，会显示合并的提醒卡片：
+发现已安装但尚未配置 Hook 的 Agent 时，会显示合并的提醒卡片：
 
-- **安装 Hook**：启用 Hook 功能并安装所选 CLI 的 Hook，成功后打开对应设置。
+- **安装 Hook**：启用 Hook 功能并安装所选 Agent 的 Hook，成功后打开对应设置。
 - **稍后**：7 天内不再提醒。
-- **不再提醒**：永久关闭该 CLI 的主动提醒；卸载再重装也不会覆盖此选择。
-- 点击卡片本身：打开 **设置 → CLI Hook** 并高亮对应 CLI。
+- **不再提醒**：永久关闭该 Agent 的主动提醒；卸载再重装也不会覆盖此选择。
+- 点击卡片本身：打开 **设置 → Agent Hook** 并高亮对应 Agent。
 
 #### 事件通知
 
-在 **设置 → CLI Hook → CLI 提醒** 中，三个结构一致的事件卡片分别对应 **任务完成（Stop）**、**需要关注（Notification）** 和 **审批超时**，均可单独开关 **弹窗通知 / 声音 / 滚动字幕**。只有 **设置 → 通知提醒** 中对应的全局开关和此处的事件开关同时开启时才会实际提醒；全局已关闭的渠道会直接标注，顶部也可跳转到全局设置。这些规则统一应用于所有已接入的 CLI，但 Notification 只会在 CLI 实际产生该事件时触发（Antigravity 和 DeepSeek 当前不产生此事件）。
+在 **设置 → Agent Hook → Agent 提醒** 中，三个结构一致的事件卡片分别对应 **任务完成（Stop）**、**需要关注（Notification）** 和 **审批超时**，均可单独开关 **弹窗通知 / 声音 / 滚动字幕**。只有 **设置 → 通知提醒** 中对应的全局开关和此处的事件开关同时开启时才会实际提醒；全局已关闭的渠道会直接标注，顶部也可跳转到全局设置。这些规则统一应用于所有已接入的 Agent，但 Notification 只会在 Agent 实际产生该事件时触发（Antigravity 和 DeepSeek 当前不产生此事件）。
 
 审批超时直接在卡片标题栏启用，展开后可设置 5–3600 秒的等待时长和提醒方式。提示音选择与试听放在独立行，避免开关切换时布局跳动。每张事件卡片都提供 **测试提醒**，测试会走真实通知分发链路并写入通知历史。弹窗时长、提示音音量、TTS 和字幕外观仍在「通知提醒」中统一配置：
 
 | 事件 | 触发时机 |
 |------|----------|
-| **停止** | CLI 一轮任务执行完毕时 |
-| **通知** | CLI 发出通知、需要你关注时 |
+| **停止** | Agent 一轮任务执行完毕时 |
+| **通知** | Agent 发出通知、需要你关注时 |
 
 #### 通知内容
 
-在 **设置 → CLI Hook → CLI 提醒 → 通知内容** 中通过开关选择标题附带的信息；标题预览会随开关立即更新：
+在 **设置 → Agent Hook → Agent 提醒 → 通知内容** 中通过开关选择标题附带的信息；标题预览会随开关立即更新：
 
 - **项目名**：显示事件中的项目名，或从项目路径末尾提取；默认关闭。
 - **最近提示词**：显示最近一次用户提示词，压缩为单行并截断过长内容；默认开启。
 
-CLI 名称始终显示。两个开关都关闭时，标题只显示 CLI 名称；正文保持事件消息或默认事件说明。
+Agent 名称始终显示。两个开关都关闭时，标题只显示 Agent 名称；正文保持事件消息或默认事件说明。
 
 #### 审批超时提醒
 
-CLI 执行命令前会停下来等你批准（审批）。开启「审批超时提醒」并设置时长（秒）：审批等待超过此时长未处理时，deepNotifier 会提醒你。
+Agent 执行命令前会停下来等你批准（审批）。开启「审批超时提醒」并设置时长（秒）：审批等待超过此时长未处理时，deepNotifier 会提醒你。
 
-> 点击弹窗卡片正文可聚焦到通知来源的终端窗口。
+> 点击弹窗卡片正文会打开独立的通知详情窗口，显示完整内容，不会带出 deepNotifier 主界面；点击 ✕ 仅关闭卡片。来源进程聚焦目前停用。
 
 ---
 
@@ -244,7 +249,7 @@ CLI 执行命令前会停下来等你批准（审批）。开启「审批超时�
 - 淡蓝色背景（`#DEEBFF`），半透明效果（透明度复用滚动字幕的透明度设置）
 - 纯 SVG 等级图标：Info / Warning / Critical
 - 显示在屏幕工作区角落，不会遮挡任务栏
-- 多条通知自动排队依次显示，可点击 ✕ 手动关闭
+- 多条通知自动排队依次显示；点击正文查看完整内容，点击 ✕ 手动关闭
 
 弹窗显示时长按告警等级分别配置（**设置 → 通知提醒 → 弹窗通知**）：
 
@@ -419,7 +424,7 @@ deepNotifier 提供 Android / iOS 客户端，定位为「随身接收器」，�
 
 在 Android 的 **设置 → 通知提醒** 中可开启语音播报、选择引擎并试听。系统 TTS 使用设备已安装的语音引擎和语音数据。选择 Kokoro 时若尚未安装离线包，会先弹出确认窗口，只有确认后才下载约 132 MB 的安装包；安装状态、下载进度和错误均显示在同一页面。两种引擎都遵循应用音量和勿扰状态，远程 WebSocket 告警与本地事件使用相同的播报链路。
 
-移动端使用底部导航和精简的二级设置页。以下桌面功能不在移动端提供：本机 Webhook/待办监听服务、通知/待办轮询、番茄钟、应用内定时勿扰、滚动字幕、弹窗卡片、CLI Hook 管理和声音自定义。桌面端产生的 CLI 告警仍可通过远程服务端转发到手机。若配置从桌面迁移而来，移动端启动时会忽略其中已启用的本地监听和轮询项。
+移动端使用底部导航和精简的二级设置页。以下桌面功能不在移动端提供：本机 Webhook/待办监听服务、通知/待办轮询、番茄钟、应用内定时勿扰、滚动字幕、弹窗卡片、Agent Hook 管理和声音自定义。桌面端产生的 Agent 告警仍可通过远程服务端转发到手机。若配置从桌面迁移而来，移动端启动时会忽略其中已启用的本地监听和轮询项。
 
 ### 工作原理
 
@@ -428,45 +433,80 @@ deepNotifier 提供 Android / iOS 客户端，定位为「随身接收器」，�
 - **前台**：通过 WebSocket 实时接收告警
 - **后台**：操作系统可能冻结应用并断开 WebSocket，当前标准移动端需要回到前台后重连并补拉。
 
-FCM/APNs 原生后台推送桥接目前仍是 `src-tauri/mobile-bridge/` 下的模板，未接入标准 Android APK。不能依赖当前 APK 在杀进程后继续接收告警；完整后台推送还需要 Firebase/APNs 凭据、原生桥接集成和服务端推送支持。
+`src-tauri/mobile-bridge/` 提供 FCM、华为、荣耀、小米、OPPO、vivo、魅族的原生推送适配源码，但标准 Android APK 默认不包含这些厂商 SDK。不能依赖未配置厂商通道的 APK 在杀进程后继续接收告警；完整后台推送需要对应平台账号、应用审核、原生桥接集成和服务端推送密钥。
 
-当前前台客户端的协议流程：REST `POST /api/v1/devices` 注册设备 → WebSocket `/api/v1/ws?token=...` 实时通道 → `GET /api/v1/events` 断线补拉。
+客户端认证、设备注册、断线补拉、注销和推送 Token 更新统一使用 WSS `/api/v1/ws`，不再调用客户端 REST 接口。
 
 ### 安装
 
 | 平台 | 说明 |
 |------|------|
-| Android | 开发包 APK（debug 签名）：允许明文 HTTP，方便局域网调试；release 包不允许明文 HTTP，服务端需配置 TLS |
+| Android | 所有构建的客户端业务连接均要求 WSS；局域网测试也需由反向代理或测试服务端提供 TLS |
 | iOS | 需在 macOS 上自行构建（见[构建文档](构建文档.md)） |
 
 ### 远程 WebSocket 订阅
 
-远程订阅是 **deepNotifier 主动连接你部署的服务端**，服务端再通过这条长连接推送告警。桌面端进入 **设置 → 通知订阅 → 远程 WebSocket 订阅**；移动端进入 **设置 → 通知订阅** 后直接显示该配置。服务端不是 deepNotifier 自带的云端服务，需要远端开发者自行部署；完整字段定义见 [protocol-v1.md](https://github.com/najiejune/deepNotifier/blob/main/docs/protocol-v1.md)。
+远程订阅是 **deepNotifier 主动连接你部署的服务端**，服务端再通过这条长连接推送告警。桌面端进入 **设置 → 通知订阅 → 远程 WebSocket 订阅**；移动端进入 **设置 → 通知订阅** 后直接显示该配置。服务端不是 deepNotifier 自带的云端服务，需要远端开发者自行部署；完整字段定义见 [protocol-v1.md](https://github.com/najiejune/deepNotifier/blob/main/docs/protocol-v1.md)，也可在 **设置 → 帮助与关于 → Protocol v1 完整协议** 中离线阅读或打开本地 Markdown 文件。
 
 #### 1. 在 deepNotifier 中连接
 
-1. 填写 **服务器地址**：公网使用 `https://alert.example.com` 或 `wss://alert.example.com`；局域网联调使用 `http://192.168.1.10:3930`。
-2. 地址填写服务根地址即可，**不要追加** `/api/v1/ws`。`http/https/ws/wss` 均可识别，App 会自动转换 REST 与 WebSocket 地址，末尾 `/` 可有可无。
-3. 点击「保存并连接」。App 先连接 `/api/v1/ws`（不带 token），等待服务端发送 `auth_required`，再按服务端指定的 `token` 或 `basic` 方式弹出认证窗口。
-4. 认证成功后，App 自动注册设备、保存 `device_id` 和 `ws_token`，然后建立已认证连接。页面会显示连接状态、设备 ID，以及服务端返回的用户名和显示名称。
-5. 开启「自动连接」后，App 启动时会重连；移动端回到前台时也会重连。可随时断开连接或注销设备。
+1. 在顶部填写 **服务器地址**：例如 `wss://alert.example.com` 或 `wss://192.168.1.10:3930`。所有环境都必须使用 TLS，明文 HTTP/WS 会被拒绝。
+2. 地址填写服务根地址即可，**不要追加** `/api/v1/ws`。输入 `https://` 时会统一转换为 `wss://`，末尾 `/` 可有可无。
+3. 点击「添加服务端」。App 先连接 `/api/v1/ws`（不带 token），等待服务端发送 `auth_required`，再按该服务端指定的 `token` 或 `basic` 方式弹出认证窗口。
+4. 认证和设备注册在同一条 WSS 上完成。App 保存 `device_id` 和 `ws_token`，服务端直接绑定当前连接，无需再次重连。每个服务端卡片分别显示连接状态、设备 ID、用户名、显示名称和错误信息。
+5. 重复上述步骤即可添加多个服务端。各服务端的地址、认证方式、API Token、设备凭证、断线重连和补拉水位完全独立，连接或断开一个服务端不会影响其他服务端。
+6. 开启「自动连接」后，App 启动时会重连所有已注册服务端；移动端回到前台时也会重连。可单独连接、断开、重新认证或移除某个服务端，移除时会尝试注销对应设备并删除本地凭证。
+7. 点击「编辑地址」可直接修改服务端 URL。保存后会断开旧连接、清除原设备认证信息，并由新地址重新下发认证方式；自定义 CA 默认保留。若新地址使用不同证书，点击「替换证书」选择新的 PEM 根 CA，验证成功后才会覆盖旧证书。
 
-> 生产环境必须使用 HTTPS/WSS。Android release 包不允许明文 HTTP/WS；局域网明文联调请使用 debug 包。桌面端和手机连接的是同一个服务端协议。
+**通过命令一键新增或覆盖**：也可以在终端中同时指定地址和 CA 文件：
 
-#### 2. 服务端需要实现的接口
+```powershell
+# NSIS 当前用户安装的默认路径；MSI 默认路径为 C:\Program Files\deepNotifier\deep-notifier.exe
+$exe = "$env:LOCALAPPDATA\deepNotifier\deep-notifier.exe"
+& $exe --add-server "wss://192.168.1.10:3930" --ca-cert "C:\certs\deepnotifier-ca.pem"
+```
 
-| 接口 | 必需性 | 用途 |
+也可以不经过临时文件，直接传 Base64 编码的完整 CA。PowerShell 示例：
+
+```powershell
+$exe = "$env:LOCALAPPDATA\deepNotifier\deep-notifier.exe" # MSI 请改为 C:\Program Files\deepNotifier\deep-notifier.exe
+$caBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\certs\deepnotifier-ca.pem"))
+& $exe --add-server "wss://192.168.1.10:3930" --ca-pem-base64 $caBase64
+```
+
+`--ca-cert` 与 `--ca-pem-base64` 必须二选一，不能同时提供。Base64 解码后同样会校验 PEM 内容；CMD 命令长度最多约 8191 字符，PowerShell 调用 exe 最终受 Windows 32767 字符限制，证书链较大时建议改用文件路径。
+
+地址和 CA 会先校验。地址已存在时，终端会询问是否覆盖；确认后保留服务端 ID，但替换 CA 并清除旧认证信息。追加 `--yes` 可跳过确认并强制覆盖。应用正在运行时，命令通过仅监听本机回环地址的通道交给当前实例执行，并等待真实结果后输出成功或失败原因；未运行时会启动应用并应用配置。认证方式发现成功后会立即显示主窗口并打开对应认证页面，完成认证即可连接。
+
+**内网自签名证书或私有 CA**：如果 HTTPS/WSS 握手因证书不受信任而失败，该服务端配置仍会保留。可在对应卡片的「TLS CA 证书」区域导入或替换已有的 **PEM 格式根 CA 证书**（通常为 `.pem`、`.crt` 或 `.cer`）。需要新证书时，使用本页面独立的「自签名证书工具」输入域名或 IP，生成以下三个文件；工具不会修改任何服务端配置：
+
+| 文件 | 用途 |
+|------|------|
+| `deepnotifier-ca.pem` | 客户端信任的私有根 CA，由用户下载保管，需要时在服务端卡片手动导入 |
+| `deepnotifier-server.pem` | 部署到服务端或 Nginx 等 TLS 反向代理的服务端证书 |
+| `deepnotifier-server-key.pem` | 与服务端证书配套的私钥，仅部署到服务端，必须保密 |
+
+生成结果仅保存在当前页面内存中，应用重启后清空；三个文件需分别点击下载并自行保管，下载时不会覆盖已有文件。已下载文件不会因应用重启而删除。根 CA 和服务端证书有效期可分别设置为 1–36500 天（默认分别为 3650 天和 825 天），且服务端证书有效期不能超过根 CA；私钥不会写入 deepNotifier 配置。部署服务端证书和私钥后，在对应服务端卡片导入根 CA，再点击「重新认证」；已注册服务端则重新连接。自定义 CA 在系统根证书基础上追加，仅用于 deepNotifier 的认证、设备注册、历史补拉和 WebSocket 长连接，不修改操作系统证书库，也不会关闭证书或域名校验。使用已有证书时，请确认地址中的域名/IP 已包含在服务端证书的 SAN 中。
+
+凭证失效时无需都手动处理：WebSocket 握手返回 401/403 或收到带 `reason` 的 `auth_required` 后，App 会先通过 WSS 使用现有 API Token 重新认证并注册设备，静默换新 `ws_token`。只有认证或补拉返回 `unauthorized`、说明 API Token 失效时，才会跳转到本页面并弹出认证窗口。平台明确发送 `device_revoked` 或 `credentials_revoked` 时会停止自动重连，不会自动重新注册。普通网络错误不会触发认证弹窗。
+
+> deepNotifier 与服务端入口之间始终必须使用 HTTPS/WSS。业务后端可以只监听本机 HTTP，但必须由 Nginx 等反向代理加载上述服务端证书和私钥，对外提供 TLS，并正确转发 WebSocket Upgrade。桌面端和手机使用相同限制。
+
+#### 2. 服务端需要实现的消息
+
+| 消息 | 必需性 | 用途 |
 |------|--------|------|
-| `GET /api/v1/ws` | 必需 | 未认证连接下发认证方式；已认证连接发送 hello、通知和心跳 |
-| `POST /api/v1/devices` | 必需 | 使用 `Authorization: Bearer <api_token>` 注册设备并签发 `ws_token` |
-| `POST /api/v1/auth/token` | `basic` 认证时必需 | 使用 HTTP Basic Auth 将账号密码换成 `api_token` |
-| `GET /api/v1/events?since=<rfc3339>` | 生产环境必需 | 断线补拉，按时间升序返回最多 200 条事件 |
-| `DELETE /api/v1/devices/{device_id}` | 建议 | 注销设备并使设备凭据失效 |
-| `POST /api/v1/devices/{device_id}/push-token` | 原生推送时需要 | 更新 FCM token |
-| `GET /healthz` | 建议 | 健康检查 |
+| `auth_required` / `authenticate` | 必需 | 通过 WSS 下发并完成 Token 或账密认证 |
+| `register_device` / `device_registered` | 必需 | 在同一 WSS 上注册设备、签发 `ws_token` 并绑定当前连接 |
+| `catch_up` / `events` | 生产环境必需 | 断线补拉，按时间升序返回最多 200 条事件，并可携带本设备处理状态 |
+| `unregister_device` / `operation_succeeded` | 建议 | 客户端主动注销设备 |
+| `update_push_token` / `operation_succeeded` | 原生推送时需要 | 更新 FCM 或国内厂商 Token，并携带 `push_provider` |
+| `device_revoked` / `credentials_revoked` | 建议 | 平台主动注销设备或吊销凭证，客户端停止自动重连 |
+| `ping` / `pong` | 建议 | 心跳保活，不表示认证状态 |
+| `GET /healthz` | 仅部署入口 | 可选的健康检查，不属于 WSS 业务消息 |
 | `POST /push` | 仅 Demo | 模拟业务系统投递通知，不属于正式客户端协议 |
 
-所有协议 JSON 都带 `"v": 1`；时间使用带时区的 RFC 3339 格式。API Token 是用户级凭据，`ws_token` 是设备级凭据，两者不要混用。
+所有协议 JSON 都带 `"v": 1`；时间使用带时区的 RFC 3339 格式。请求使用 `request_id` 关联响应，错误统一使用 `error.code` 和 `retryable`。API Token 是用户级凭据，`ws_token` 是设备级凭据，两者不要混用。
 
 #### 3. 首次认证与设备注册
 
@@ -476,43 +516,40 @@ FCM/APNs 原生后台推送桥接目前仍是 `src-tauri/mobile-bridge/` 下的�
 { "v": 1, "type": "auth_required", "method": "token" }
 ```
 
-用户在弹窗中输入服务端签发的 API Token。App 不会自行选择认证方式，服务端应只下发自己支持的方式。
+用户在弹窗中输入服务端签发的 API Token，App 在同一 WSS 上发送 `authenticate`。账密模式则由服务端下发 `method: "basic"`，App 在同一条 WSS 上发送账号和密码；密码只用于此次认证，不会保存。
 
-**账密认证**：服务端改为发送 `{ "v": 1, "type": "auth_required", "method": "basic" }`，并实现 Token 交换接口。密码只用于这次请求，不会保存在 deepNotifier 配置中：
-
-```bash
-curl -X POST https://alert.example.com/api/v1/auth/token \
-  -u alice:secret
-```
+注册同样在当前 WSS 上完成：
 
 ```json
-{ "api_token": "user-api-token" }
-```
-
-随后 App 调用设备注册接口。下面的请求由 App 自动发送，远端开发者可用它单独调试接口：
-
-```bash
-curl -X POST https://alert.example.com/api/v1/devices \
-  -H "Authorization: Bearer user-api-token" \
-  -H "Content-Type: application/json" \
-  -d '{"platform":"android","name":"Pixel 8"}'
+{
+  "v": 1,
+  "type": "register_device",
+  "request_id": "req-register-1",
+  "platform": "android",
+  "push_provider": "huawei",
+  "push_token": "...",
+  "name": "Pixel 8"
+}
 ```
 
 成功响应示例：
 
 ```json
 {
+  "v": 1,
+  "type": "device_registered",
+  "request_id": "req-register-1",
   "device_id": "dev_x7f3a9",
   "ws_token": "wst_4b8c...",
   "user": { "username": "alice", "display_name": "Alice" }
 }
 ```
 
-`user` 可省略；提供后 App 会展示其中的 `username` 和 `display_name`。认证失败返回 `401`，请求格式错误返回 `400`，成功注册返回 `200`。服务端应持久化设备与用户的关系，并保证 `ws_token` 难以猜测、可撤销。
+`user` 可省略；提供后 App 会展示其中的 `username` 和 `display_name`。错误通过 `error.code`、脱敏的 `message` 和 `retryable` 返回，不再使用业务 REST 状态码。服务端应持久化设备与用户的关系，并保证 `ws_token` 难以猜测、可撤销。
 
 #### 4. 建立长连接并推送通知
 
-App 使用上一步的 `ws_token` 重新连接：
+注册成功后当前 WSS 已完成绑定。只有后续断线重连时，App 才使用保存的 `ws_token`：
 
 ```text
 wss://alert.example.com/api/v1/ws?token=wst_4b8c...
@@ -521,10 +558,10 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 服务端验证 token 后必须先发送 `hello`：
 
 ```json
-{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0 }
+{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration"] }
 ```
 
-客户端会回应 `hello`。之后服务端每 25 秒发送一次 `{ "v": 1, "type": "ping", "ts": 1700000000 }`，客户端以相同 `ts` 返回 `pong`；连续两次未回应时可断开连接。
+客户端会回应带自身 `capabilities` 的 `hello`。双方只使用共同支持的能力；省略该字段表示旧端不支持扩展。之后服务端每 25 秒发送一次 `{ "v": 1, "type": "ping", "ts": 1700000000 }`，客户端以相同 `ts` 返回 `pong`；连续两次未回应时可断开连接。
 
 有告警时，服务端向该用户的在线设备发送：
 
@@ -546,11 +583,13 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 }
 ```
 
-`id` 必须全局唯一，客户端用它去重；`severity` 只能是 `Info`、`Warning` 或 `Critical`；`url` 可省略或设为 `null`。待办通知使用 `event_type: "todo"` 并附带 `todo` 对象，格式见本文「待办通知」。
+`id` 必须全局唯一，客户端用它去重；`severity` 只能是 `Info`、`Warning` 或 `Critical`；`url` 可省略或设为 `null`。可选 `expires_at` 指定 RFC 3339 过期时间，过期事件仍写入历史，但不再弹窗、发声或滚动字幕。待办通知使用 `event_type: "todo"` 并附带 `todo` 对象，格式见本文「待办通知」。
+
+用户主动点击或关闭通知时，支持 `notification_feedback` 的服务端会分别收到 `action: "opened"` 或 `"closed"` 的 `notification_feedback` 消息，含 `event_id` 和 `occurred_at`。超时和程序化关闭不会发送回执。服务端应按 `(device_id, event_id)` 保存状态，用于停止重复提醒，并在后续补拉的 `event.device_state` 中返回 `opened_at` / `closed_at`；已处理事件只入库，不重复强提醒。
 
 #### 5. 多语言服务端 Demo
 
-仓库提供 **Rust、Go、Node.js、Python、Java、C#、C++、C** 八种版本。它们都包含认证方式下发、Token/账密入口、设备注册、WebSocket 连接和 `/push` 广播。默认使用 Token 认证；设置环境变量 `DEMO_AUTH_METHOD=basic` 后改为账密认证。
+仓库提供 **Rust、Go、Node.js、Python、Java、C#、C++、C** 八种版本。它们都包含认证方式下发、Token/账密入口、设备注册、WebSocket 连接和 `/push` 广播。默认使用 Token 认证；设置环境变量 `DEMO_AUTH_METHOD=basic` 后改为账密认证。Rust Demo 默认监听 `3930`，可通过 `DEMO_PORT` 修改端口，便于同时启动两个使用不同认证方式的本地服务端。
 
 | 语言 | 源码 | 依赖与启动方式 |
 |------|------|----------------|
@@ -565,25 +604,44 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 
 桌面端的 **远程 WebSocket 订阅 → 服务端实现示例** 也可以直接切换语言并复制完整代码。
 
-> **Demo 边界**：示例监听 `0.0.0.0:3930`，接受任意非空 Token/账密和 WebSocket token，使用固定设备 ID 并向所有连接广播，便于快速联调。它们不实现真实用户校验、设备持久化、事件持久化、补拉、FCM/APNs 或 TLS，不能原样暴露到公网。`/push` 也只是测试入口，生产环境应由你的业务服务在认证后调用内部投递逻辑。
+> **Demo 边界**：示例默认监听 `0.0.0.0:3930`，接受任意非空 Token/账密和 WebSocket token，使用固定设备 ID 并向所有连接广播，便于快速联调。Rust Demo 额外提供内存事件补拉、能力协商、交互回执和过期时间；其他语言示例保留基础推送流程。它们都不实现真实用户校验、设备持久化、事件持久化、FCM/APNs 或 TLS，不能原样暴露到公网。`/push` 也只是测试入口，生产环境应由你的业务服务在认证后调用内部投递逻辑。
 
 #### 6. 本地联调与推送测试
 
 以 Rust 为例，在电脑上的仓库根目录运行：
 
 ```bash
-cargo run -p dn-core --example demo_server
+DEMO_PORT=3931 cargo run -p dn-core --example demo_server
 ```
 
-也可按上表启动其他语言版本。然后在 deepNotifier 中：
+也可按上表启动其他语言版本。Demo 本身不实现 TLS，因此用 Nginx 将本机 `3931` 转发为对外 HTTPS/WSS `3930`：
 
-1. 服务器地址填写 `http://<电脑IP>:3930`；同机桌面端也可填 `http://127.0.0.1:3930`。
-2. Token 认证时填写任意非空 Token；账密模式填写任意非空账号和密码。
-3. 确认状态变为「已连接」，且页面显示 `demo-device`、`demo-user` 和 `Demo User`。
-4. 调用 Demo 的 `/push`：
+```nginx
+server {
+    listen 3930 ssl;
+    ssl_certificate     /path/to/deepnotifier-server.pem;
+    ssl_certificate_key /path/to/deepnotifier-server-key.pem;
+    location / {
+        proxy_pass http://127.0.0.1:3931;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+    }
+}
+```
+
+然后在 deepNotifier 中：
+
+1. 服务器地址填写 `https://<电脑IP>:3930` 并添加。首次证书校验失败属于预期，配置会保留。
+2. 在同一页面的「自签名证书工具」中输入电脑 IP 并生成证书，分别下载三个文件。该工具不会自动配置任何服务端。
+3. 将下载的服务端证书和私钥放到上面的 Nginx 路径并重载 Nginx，然后返回服务端卡片，点击「导入证书」或「替换证书」，选择下载的 `deepnotifier-ca.pem`。
+4. 点击「重新认证」。Token 认证时填写任意非空 Token；账密模式填写任意非空账号和密码。
+5. 确认状态变为「已连接」，且页面显示 `demo-device`、`demo-user` 和 `Demo User`。
+6. 调用 Demo 的 `/push`：
 
 ```bash
-curl -X POST http://<电脑IP>:3930/push \
+curl -X POST http://127.0.0.1:3931/push \
   -H "Content-Type: application/json" \
   -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info","event_type":"deploy.finished","url":"https://ci.example.com/build/42"}'
 ```
@@ -592,16 +650,24 @@ curl -X POST http://<电脑IP>:3930/push \
 
 #### 7. 断线补拉与生产部署清单
 
-已认证连接的 `hello.missed_events` 大于 0 时，App 自动调用 `GET /api/v1/events?since=<本地最后事件时间>`，按 `event.id` 去重合并，单次最多补收 200 条。服务端需要保存离线期间的事件，并按设备或用户隔离数据。
+已认证连接的 `hello.missed_events` 大于 0 时，App 在当前 WSS 上发送 `catch_up`（携带本地最后事件时间和 `device_id`），服务端用相同 `request_id` 返回 `events`。客户端按 `event.id` 去重合并，单次最多补收 200 条。服务端需要保存离线期间的事件，并按设备或用户隔离数据。支持 `backfill_state` 时，已打开/已关闭事件通过 `device_state` 返回，客户端保留历史但不再提醒。
 
 正式上线前至少完成：
 
 - 使用 HTTPS/WSS，校验 API Token、Basic 凭据和每个 WebSocket 连接的设备 token；不要信任客户端提交的用户身份。
 - 使用安全随机数生成并散列存储 token，支持过期、撤销和设备注销；不要把密码写入日志。
-- 按用户/设备保存连接与离线事件，实现 `events` 补拉、唯一事件 ID 和去重；`ack` 可用于送达统计。
+- 按用户/设备保存连接与离线事件，实现 `events` 补拉、唯一事件 ID 和去重；`ack` 可用于送达统计，主动打开/关闭回执可用于停止重复提醒。
 - 实现 25 秒心跳及超时清理，并检查 Nginx 等反向代理的 WebSocket Upgrade 和读取超时配置。
 - 限制请求体和消息大小，为 `/push` 或内部投递入口增加鉴权、授权与限流。
 - 标准移动端后台/杀进程投递仍需另行完成 FCM/APNs 原生桥接，不能把 WebSocket 在线推送当作系统后台推送。
+
+---
+
+## 检查更新
+
+桌面端进入 **设置 → 帮助与关于 → 检查更新**，点击按钮手动检查。发现新版本后会显示版本号和更新说明，只有点击 **下载并安装** 才会下载。下载完成后由 Tauri 验证安装包签名并启动安装；Windows 通常会自动退出并完成重启，其他桌面平台可按界面提示重启。
+
+更新服务器地址和公钥在安装包构建时内置，不能在界面或 `config.toml` 中修改。网络错误会显示为检查失败，不会误报为已是最新版。移动端不提供此功能。服务端接口与签名发布流程见 [检查更新协议](https://github.com/najiejune/deepNotifier/blob/main/docs/update-protocol.md)。
 
 ---
 
@@ -663,4 +729,4 @@ A: 当前标准移动端不能。应用运行期间通过 WebSocket 接收，回
 
 ### Q: 连接状态一直显示「离线」？
 
-A: 依次检查：1) 服务器地址与 API Token 是否正确；2) 手机与服务器网络是否互通（同一局域网、防火墙放行）；3) 是否用 release 包连接明文 HTTP 地址（release 包禁止明文 HTTP，请改用 debug 包或给服务端配置 TLS）。
+A: 依次检查：1) 地址是否使用 `https://` 或 `wss://`，API Token 是否正确；2) 手机与服务器网络是否互通（同一局域网、防火墙放行）；3) 服务端或反向代理是否已部署证书，SAN 是否包含当前域名/IP，客户端是否已导入对应根 CA。所有版本都拒绝明文 HTTP/WS。

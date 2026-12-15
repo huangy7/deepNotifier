@@ -1,7 +1,12 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
+import { NotificationDetailDialog } from "@/components/notifications/NotificationItem";
+import { I18nProvider } from "@/i18n/I18nProvider";
+import { api } from "@/lib/tauri";
+import type { NotificationEvent } from "@/types";
+import detailStyleUrl from "../index.css?url";
 
 type Severity = "Info" | "Warning" | "Critical";
 
@@ -235,6 +240,52 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
 
 function Toasts() {
   const [snapshot, setSnapshot] = useState<ToastSnapshot | null>(null);
+  const [detail, setDetail] = useState<NotificationEvent | null>(null);
+  const [language, setLanguage] = useState("en");
+  const [detailStyleReady, setDetailStyleReady] = useState(false);
+  const [detailReady, setDetailReady] = useState(false);
+  const detailRef = useRef<NotificationEvent | null>(null);
+  const detailCloseInFlight = useRef(false);
+
+  const applyDetail = (next: NotificationEvent | null) => {
+    if (detailRef.current?.id === next?.id) return;
+    detailRef.current = next;
+    setDetailReady(false);
+    setDetail(next);
+  };
+
+  const closeDetail = () => {
+    if (detailCloseInFlight.current) return;
+    detailCloseInFlight.current = true;
+    applyDetail(null);
+    void invoke("notification_detail_close")
+      .catch(() => {})
+      .finally(() => {
+        detailCloseInFlight.current = false;
+      });
+  };
+
+  useEffect(() => {
+    if (!detail) {
+      setDetailStyleReady(false);
+      setDetailReady(false);
+    }
+  }, [detail]);
+
+  useEffect(() => {
+    if (!detail || !detailStyleReady) return;
+    const timer = window.setTimeout(() => {
+      const element = document.querySelector<HTMLElement>("#toast-root section[role='dialog']");
+      if (!element) return;
+      element.style.maxHeight = "none";
+      const height = Math.ceil(element.getBoundingClientRect().height);
+      element.style.maxHeight = "100dvh";
+      if (height > 0) {
+        void invoke("notification_detail_resize", { height }).catch(() => setDetailReady(true));
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [detail, detailStyleReady]);
 
   // State acquisition: push events + 1s polling. Same rationale as the
   // marquee page: on hybrid-GPU machines a webview can silently stop
@@ -249,16 +300,43 @@ function Toasts() {
       invoke<ToastSnapshot | null>("get_toast_state")
         .then(apply)
         .catch(() => {});
+      invoke<NotificationEvent | null>("get_notification_detail")
+        .then((next) => {
+          if (!detailCloseInFlight.current) applyDetail(next);
+        })
+        .catch(() => {});
     };
     pull();
     const pollTimer = setInterval(pull, 1000);
 
     const unlisten = listen<ToastSnapshot>("toast-state", (e) => apply(e.payload));
+    const unlistenDetail = listen<NotificationEvent>("notification-detail", (event) => {
+      if (!detailCloseInFlight.current) applyDetail(event.payload);
+    });
+    const unlistenDetailReady = listen("notification-detail-ready", () => setDetailReady(true));
+    const unlistenDetailClose = listen("notification-detail-closed", () => applyDetail(null));
+    api.getConfig().then((config) => setLanguage(config.general.language)).catch(() => {});
     return () => {
       clearInterval(pollTimer);
       unlisten.then((f) => f());
+      unlistenDetail.then((f) => f());
+      unlistenDetailReady.then((f) => f());
+      unlistenDetailClose.then((f) => f());
     };
   }, []);
+
+  if (detail) {
+    return (
+      <I18nProvider language={language}>
+        <link rel="stylesheet" href={detailStyleUrl} onLoad={() => setDetailStyleReady(true)} />
+        {detailStyleReady && (
+          <div style={{ width: "100vw", height: "100vh", background: "transparent", display: "flex", alignItems: "center", justifyContent: "center", visibility: detailReady ? "visible" : "hidden" }}>
+            <NotificationDetailDialog event={detail} onClose={closeDetail} />
+          </div>
+        )}
+      </I18nProvider>
+    );
+  }
 
   const toasts = snapshot?.toasts ?? [];
   if (toasts.length === 0) return null;

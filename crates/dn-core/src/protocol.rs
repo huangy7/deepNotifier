@@ -14,65 +14,19 @@ fn default_v() -> u8 {
     PROTOCOL_VERSION
 }
 
-/// Messages sent by the server over the WebSocket channel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ServerMessage {
-    /// Sent on an unauthenticated connection to tell the client which
-    /// credential flow the server requires before device registration.
-    AuthRequired {
-        #[serde(default = "default_v")]
-        v: u8,
-        method: ServerAuthMethod,
-    },
-    /// First message after an authenticated connection. `missed_events` tells the client how many
-    /// events arrived while it was offline; the client then back-fills via
-    /// `GET /api/v1/events?since=<last local timestamp>`.
-    Hello {
-        #[serde(default = "default_v")]
-        v: u8,
-        server_time: String,
-        missed_events: u64,
-    },
-    /// A notification event. `event.raw_payload` is always null on this
-    /// channel (size control); fetch details via the events endpoint.
-    Notification {
-        #[serde(default = "default_v")]
-        v: u8,
-        event: NotificationEvent,
-    },
-    /// Server heartbeat. The client must answer with `pong`; two unanswered
-    /// pings and the server drops the connection.
-    Ping {
-        #[serde(default = "default_v")]
-        v: u8,
-        ts: u64,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationFeedbackAction {
+    Opened,
+    Closed,
 }
 
-/// Messages sent by the client over the WebSocket channel.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ClientMessage {
-    /// Client greeting, answers the server's `hello`.
-    Hello {
-        #[serde(default = "default_v")]
-        v: u8,
-        platform: Platform,
-        app_version: String,
-    },
-    /// Answers a server `ping`.
-    Pong {
-        #[serde(default = "default_v")]
-        v: u8,
-        ts: u64,
-    },
-    /// Delivery acknowledgement for received notification ids.
-    Ack {
-        #[serde(default = "default_v")]
-        v: u8,
-        ids: Vec<String>,
-    },
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthRequiredReason {
+    TokenExpired,
+    TokenRevoked,
+    Unauthorized,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,20 +42,44 @@ pub enum ServerAuthMethod {
 pub enum Platform {
     Android,
     Ios,
+    Windows,
+    Macos,
+    Linux,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PushProvider {
+    #[default]
+    Firebase,
+    Huawei,
+    Honor,
+    Xiaomi,
+    Oppo,
+    Vivo,
+    Meizu,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "lowercase")]
+pub enum AuthCredentials {
+    Token { api_token: String },
+    Basic { username: String, password: String },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisterDeviceRequest {
     pub platform: Platform,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_provider: Option<PushProvider>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub push_token: Option<String>,
     #[serde(default)]
     pub name: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AuthTokenResponse {
-    pub api_token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,7 +100,150 @@ pub struct RegisterDeviceResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdatePushTokenRequest {
+    pub push_provider: PushProvider,
     pub push_token: String,
+}
+
+/// Messages sent by the server over the WebSocket channel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ServerMessage {
+    AuthRequired {
+        #[serde(default = "default_v")]
+        v: u8,
+        method: ServerAuthMethod,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<AuthRequiredReason>,
+    },
+    Authenticated {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        api_token: Option<String>,
+    },
+    DeviceRegistered {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        #[serde(flatten)]
+        registration: RegisterDeviceResponse,
+    },
+    Events {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        events: Vec<NotificationEvent>,
+    },
+    OperationSucceeded {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+    },
+    Error {
+        #[serde(default = "default_v")]
+        v: u8,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
+        code: String,
+        message: String,
+        retryable: bool,
+    },
+    DeviceRevoked {
+        #[serde(default = "default_v")]
+        v: u8,
+        reason: String,
+    },
+    CredentialsRevoked {
+        #[serde(default = "default_v")]
+        v: u8,
+        reason: String,
+    },
+    Hello {
+        #[serde(default = "default_v")]
+        v: u8,
+        server_time: String,
+        missed_events: u64,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
+    Notification {
+        #[serde(default = "default_v")]
+        v: u8,
+        event: NotificationEvent,
+    },
+    Ping {
+        #[serde(default = "default_v")]
+        v: u8,
+        ts: u64,
+    },
+}
+
+/// Messages sent by the client over the WebSocket channel.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClientMessage {
+    Authenticate {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        #[serde(flatten)]
+        credentials: AuthCredentials,
+    },
+    RegisterDevice {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        #[serde(flatten)]
+        registration: RegisterDeviceRequest,
+    },
+    UpdatePushToken {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        device_id: String,
+        #[serde(flatten)]
+        push: UpdatePushTokenRequest,
+    },
+    CatchUp {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        device_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<String>,
+    },
+    UnregisterDevice {
+        #[serde(default = "default_v")]
+        v: u8,
+        request_id: String,
+        device_id: String,
+    },
+    Hello {
+        #[serde(default = "default_v")]
+        v: u8,
+        platform: Platform,
+        app_version: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        capabilities: Vec<String>,
+    },
+    Pong {
+        #[serde(default = "default_v")]
+        v: u8,
+        ts: u64,
+    },
+    Ack {
+        #[serde(default = "default_v")]
+        v: u8,
+        ids: Vec<String>,
+    },
+    NotificationFeedback {
+        #[serde(default = "default_v")]
+        v: u8,
+        event_id: String,
+        action: NotificationFeedbackAction,
+        occurred_at: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,14 +253,11 @@ pub struct DeviceInfo {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    pub push_provider: Option<PushProvider>,
+    #[serde(default)]
     pub push_token: Option<String>,
     #[serde(default)]
     pub last_seen: Option<String>,
     #[serde(default)]
     pub online: bool,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct EventsResponse {
-    pub events: Vec<NotificationEvent>,
 }

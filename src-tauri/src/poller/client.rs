@@ -60,6 +60,8 @@ pub fn parse_response(endpoint: &PollEndpoint, status: u16, body: &str) -> PollR
             url: Some(endpoint.url.clone()),
             pid: None,
             todo: None,
+            expires_at: None,
+            device_state: None,
         }],
         content_hash,
     }

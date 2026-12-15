@@ -202,7 +202,7 @@ impl Default for NotificationConfig {
             tts_engine: TtsEngine::System,
             marquee_enabled: true,
             tray_enabled: true,
-            max_history: 500,
+            max_history: 1000,
             toast_info_secs: 10,
             toast_warning_secs: 10,
             toast_critical_secs: 0,
@@ -508,36 +508,81 @@ impl Default for TodoConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ServerConfig {
-    /// Alert server base URL, e.g. "wss://alert.example.com" or "http://192.168.1.10:3930".
-    pub server_url: String,
-    /// User-level API token issued by the server (docs/protocol-v1.md).
-    pub api_token: String,
-    /// Authentication UI used when obtaining or replacing the API token.
-    pub auth_method: ServerAuthMethod,
-    /// Device credentials obtained from POST /api/v1/devices. Empty = not registered.
-    pub device_id: String,
-    pub ws_token: String,
-    /// Latest FCM/APNs push token, uploaded via POST /api/v1/devices/{id}/push-token.
-    pub push_token: String,
-    /// Connect automatically at startup.
+    pub endpoints: Vec<ServerEndpoint>,
+    /// Connect all registered endpoints automatically at startup.
     pub auto_connect: bool,
-    /// Optional user profile returned during device registration.
+    /// Latest push provider and token, shared by all registered devices.
+    pub push_provider: String,
+    pub push_token: String,
+    /// Legacy single-server fields, consumed once during config migration.
+    #[serde(skip_serializing)]
+    pub server_url: String,
+    #[serde(skip_serializing)]
+    pub api_token: String,
+    #[serde(skip_serializing)]
+    pub auth_method: ServerAuthMethod,
+    #[serde(skip_serializing)]
+    pub device_id: String,
+    #[serde(skip_serializing)]
+    pub ws_token: String,
+    #[serde(skip_serializing)]
     pub username: String,
+    #[serde(skip_serializing)]
     pub display_name: String,
 }
 
 impl Default for ServerConfig {
     fn default() -> Self {
         Self {
+            endpoints: Vec::new(),
+            auto_connect: true,
+            push_provider: "firebase".into(),
+            push_token: String::new(),
             server_url: String::new(),
             api_token: String::new(),
             auth_method: ServerAuthMethod::Token,
             device_id: String::new(),
             ws_token: String::new(),
-            push_token: String::new(),
-            auto_connect: true,
             username: String::new(),
             display_name: String::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ServerEndpoint {
+    pub id: String,
+    /// Alert server base URL, e.g. "wss://alert.example.com" or "wss://192.168.1.10:3930".
+    pub server_url: String,
+    /// User-level API token issued by this server (docs/protocol-v1.md).
+    pub api_token: String,
+    /// Authentication flow advertised by this server.
+    pub auth_method: ServerAuthMethod,
+    /// Device credentials obtained from the WSS register_device exchange. Empty = not registered.
+    pub device_id: String,
+    pub ws_token: String,
+    /// Optional user profile returned during device registration.
+    pub username: String,
+    pub display_name: String,
+    /// Additional PEM-encoded root CA certificates for private HTTPS/WSS servers.
+    pub tls_ca_pem: String,
+    pub tls_ca_name: String,
+}
+
+impl Default for ServerEndpoint {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            server_url: String::new(),
+            api_token: String::new(),
+            auth_method: ServerAuthMethod::Token,
+            device_id: String::new(),
+            ws_token: String::new(),
+            username: String::new(),
+            display_name: String::new(),
+            tls_ca_pem: String::new(),
+            tls_ca_name: String::new(),
         }
     }
 }

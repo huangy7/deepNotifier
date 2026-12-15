@@ -2,7 +2,6 @@
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.boot.*;
 import org.springframework.boot.autoconfigure.*;
-import org.springframework.context.annotation.Bean;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.socket.*;
 import org.springframework.web.socket.config.annotation.*;
@@ -26,19 +25,6 @@ public class Main implements WebSocketConfigurer {
         registry.addHandler(socket, "/api/v1/ws").setAllowedOrigins("*");
     }
 
-    @PostMapping("/api/v1/auth/token")
-    Map<String, String> token(@RequestHeader(value="Authorization", required=false) String auth) {
-        if (auth == null || !auth.startsWith("Basic ")) throw new Unauthorized();
-        return Map.of("api_token", "demo-api-token");
-    }
-
-    @PostMapping("/api/v1/devices")
-    Map<String, Object> register(@RequestHeader(value="Authorization", required=false) String auth) {
-        if (auth == null || !auth.startsWith("Bearer ")) throw new Unauthorized();
-        return Map.of("device_id", "demo-device", "ws_token", "demo-ws-token",
-            "user", Map.of("username", "demo-user", "display_name", "Demo User"));
-    }
-
     @PostMapping("/push")
     void push(@RequestBody Map<String, String> input) throws Exception {
         Map<String, Object> event = new HashMap<>();
@@ -47,30 +33,100 @@ public class Main implements WebSocketConfigurer {
         event.put("title", input.get("title")); event.put("body", input.get("body"));
         event.put("severity", input.getOrDefault("severity", "Info"));
         event.put("timestamp", Instant.now().toString()); event.put("raw_payload", null);
+        event.put("url", input.get("url"));
         socket.broadcast(JSON.writeValueAsString(Map.of(
             "v", 1, "type", "notification", "event", event)));
     }
-
-    @ResponseStatus(org.springframework.http.HttpStatus.UNAUTHORIZED)
-    static class Unauthorized extends RuntimeException {}
 }
 
 class DemoSocket extends TextWebSocketHandler {
     private final Set<WebSocketSession> sessions = new CopyOnWriteArraySet<>();
+    private final Map<String, String> devices = new HashMap<>();
+
+    private String authMethod() {
+        return "basic".equals(System.getenv("DEMO_AUTH_METHOD")) ? "basic" : "token";
+    }
+
+    private void send(WebSocketSession session, Map<String, Object> message) throws Exception {
+        if (session.isOpen()) session.sendMessage(new TextMessage(Main.JSON.writeValueAsString(message)));
+    }
+
+    private Map<String, Object> message(String type, String requestId) {
+        Map<String, Object> result = new HashMap<>();
+        result.put("v", 1); result.put("type", type);
+        if (requestId != null) result.put("request_id", requestId);
+        return result;
+    }
+
+    private void error(WebSocketSession session, String requestId, String code, String text) throws Exception {
+        Map<String, Object> result = message("error", requestId);
+        result.put("code", code); result.put("message", text); result.put("retryable", false);
+        send(session, result);
+    }
+
+    private Map<String, Object> hello() {
+        Map<String, Object> result = message("hello", null);
+        result.put("server_time", Instant.now().toString()); result.put("missed_events", 0);
+        return result;
+    }
 
     public void afterConnectionEstablished(WebSocketSession session) throws Exception {
         String query = session.getUri() == null ? "" : session.getUri().getQuery();
-        boolean authenticated = query != null && Arrays.stream(query.split("&"))
-            .anyMatch(part -> part.startsWith("token=") && part.length() > 6);
-        if (!authenticated) {
-            String method = "basic".equals(System.getenv("DEMO_AUTH_METHOD")) ? "basic" : "token";
-            session.sendMessage(new TextMessage(Main.JSON.writeValueAsString(Map.of(
-                "v", 1, "type", "auth_required", "method", method))));
-            session.close(); return;
+        String token = Arrays.stream(query == null ? new String[0] : query.split("&"))
+            .filter(part -> part.startsWith("token=")).map(part -> part.substring(6)).findFirst().orElse("");
+        if (!token.isEmpty()) {
+            String deviceId = devices.get(token);
+            if (deviceId == null) {
+                error(session, null, "unauthorized", "invalid ws_token"); session.close(); return;
+            }
+            session.getAttributes().put("device_id", deviceId);
+            sessions.add(session);
+            send(session, hello());
+        } else {
+            send(session, Map.of("v", 1, "type", "auth_required", "method", authMethod()));
         }
-        sessions.add(session);
-        session.sendMessage(new TextMessage(Main.JSON.writeValueAsString(Map.of(
-            "v", 1, "type", "hello", "server_time", Instant.now().toString(), "missed_events", 0))));
+    }
+
+    protected void handleTextMessage(WebSocketSession session, TextMessage text) throws Exception {
+        Map<String, Object> input = Main.JSON.readValue(text.getPayload(), Map.class);
+        String type = (String) input.get("type");
+        String requestId = (String) input.get("request_id");
+        if (type.equals("authenticate")) {
+            boolean valid = (input.get("method").equals("token") && input.get("api_token") != null);
+            valid = valid || (input.get("method").equals("basic") && input.get("username") != null && input.get("password") != null);
+            if (!input.get("method").equals(authMethod()) || !valid) {
+                error(session, requestId, "unauthorized", "invalid credentials"); return;
+            }
+            session.getAttributes().put("authenticated", true);
+            Map<String, Object> result = message("authenticated", requestId);
+            if (input.get("method").equals("basic")) result.put("api_token", "demo-api-token");
+            send(session, result); return;
+        }
+        if (type.equals("register_device")) {
+            if (!Boolean.TRUE.equals(session.getAttributes().get("authenticated"))) {
+                error(session, requestId, "unauthorized", "authenticate first"); return;
+            }
+            String deviceId = "dev_" + UUID.randomUUID();
+            String wsToken = "wst_" + UUID.randomUUID();
+            devices.put(wsToken, deviceId);
+            session.getAttributes().put("device_id", deviceId);
+            sessions.add(session);
+            Map<String, Object> result = message("device_registered", requestId);
+            result.put("device_id", deviceId); result.put("ws_token", wsToken);
+            result.put("user", Map.of("username", "demo-user", "display_name", "Demo User"));
+            send(session, result); send(session, hello()); return;
+        }
+        if (type.equals("catch_up")) {
+            Map<String, Object> result = message("events", requestId);
+            result.put("events", List.of()); send(session, result); return;
+        }
+        if (type.equals("update_push_token") || type.equals("unregister_device")) {
+            if (session.getAttributes().get("device_id") == null) {
+                error(session, requestId, "forbidden", "register first"); return;
+            }
+            if (type.equals("unregister_device")) session.getAttributes().remove("device_id");
+            send(session, message("operation_succeeded", requestId));
+        }
     }
 
     public void afterConnectionClosed(WebSocketSession session, CloseStatus status) {
@@ -79,7 +135,9 @@ class DemoSocket extends TextWebSocketHandler {
 
     void broadcast(String message) throws Exception {
         for (WebSocketSession session : sessions) {
-            if (session.isOpen()) session.sendMessage(new TextMessage(message));
+            if (session.isOpen() && session.getAttributes().get("device_id") != null) {
+                session.sendMessage(new TextMessage(message));
+            }
         }
     }
 }

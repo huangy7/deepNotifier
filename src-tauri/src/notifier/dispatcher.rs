@@ -78,29 +78,55 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
         };
 
         if let Some(mut rx) = receiver {
-            while let Some(event) = rx.recv().await {
+            while let Some(mut event) = rx.recv().await {
+                #[cfg(any(desktop, target_os = "android"))]
+                let cfg = config.read().await;
+                let dnd = *dnd_active.read().await;
+                #[cfg(desktop)]
+                let popup_shown = !dnd
+                    && !event.was_handled()
+                    && !event.is_expired_at(chrono::Local::now())
+                    && notification_channels(&cfg, &event.source, &event.event_type).popup;
+                #[cfg(not(desktop))]
+                let popup_shown = false;
+                if popup_shown {
+                    event
+                        .device_state
+                        .get_or_insert_with(Default::default)
+                        .popup_shown = true;
+                }
+
                 let transport = match &event.source {
                     NotificationSource::Poll { .. } => "poll",
                     NotificationSource::Hook { .. } => "cli",
                     _ => "webhook",
                 };
-                crate::todo::ingest::ingest_notification(&app_handle, &state, &event, transport)
-                    .await;
-
-                // Always store in history
-                {
+                let is_new = {
                     let mut hist = history.write().await;
-                    hist.push(event.clone());
+                    if hist.contains_id(&event.id) {
+                        false
+                    } else {
+                        hist.push(event.clone());
+                        true
+                    }
+                };
+                if is_new {
+                    crate::todo::ingest::ingest_notification(
+                        &app_handle,
+                        &state,
+                        &event,
+                        transport,
+                    )
+                    .await;
+                    let _ = app_handle.emit("notification", &event);
                 }
-
-                #[cfg(any(desktop, target_os = "android"))]
-                let cfg = config.read().await;
-                let dnd = *dnd_active.read().await;
 
                 tracing::info!("Dispatching notification: '{}', DND={}", event.title, dnd);
 
-                // Emit to frontend always (so user can see notifications in dashboard)
-                let _ = app_handle.emit("notification", &event);
+                if event.was_handled() || event.is_expired_at(chrono::Local::now()) {
+                    tracing::info!("Suppressing handled or expired notification: {}", event.id);
+                    continue;
+                }
 
                 if dnd {
                     tracing::info!("DND active, suppressing all notifications: {}", event.title);
@@ -139,9 +165,8 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
                 #[cfg(desktop)]
                 {
                     // pretooluse is a timer-starter only — no notification effects.
-                    // But we still resolve & store the terminal PID now while the CLI process
-                    // is alive, so that the subsequent stop/posttooluse notification can focus
-                    // the correct window even after the process has exited.
+                    // Retain the terminal PID while the CLI process is alive so the
+                    // optional source-focus behavior can be restored later.
                     if let NotificationSource::Hook { .. } = &event.source {
                         if event.event_type == "pretooluse" {
                             if let Some(pid) = event.pid {
@@ -194,11 +219,9 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
                         );
                     }
 
-                    // Resolve the notification PID to the terminal emulator PID that owns
-                    // the visible window. Walk the process tree if the CLI process is still alive.
-                    // If resolution fails, keep the pretooluse-stored PID (which was resolved
-                    // while the process was alive) instead of falling back to foreground.
-                    let focus_pid = if let Some(pid) = event.pid {
+                    // Resolve and retain the source terminal PID while click-to-focus is
+                    // disabled. Walking the process tree preserves it for a future opt-in.
+                    let source_pid = if let Some(pid) = event.pid {
                         let resolved = crate::notifier::window_focus::resolve_terminal_pid(pid);
                         if resolved != pid {
                             Some(resolved)
@@ -221,18 +244,16 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
                     } else {
                         None
                     };
-                    tracing::info!(original=?event.pid, resolved=?focus_pid, "Stored focus PID");
-                    *pending_pid.write().await = focus_pid;
+                    tracing::info!(original=?event.pid, resolved=?source_pid, "Stored source PID");
+                    *pending_pid.write().await = source_pid;
 
                     crate::notifier::tray::update_tooltip(&app_handle, &event.title);
 
                     if channels.popup {
-                        crate::notifier::toast::enqueue(
+                        crate::notifier::toast::enqueue_event(
                             &app_handle,
-                            &event.title,
-                            &event.body,
-                            event.severity.clone(),
-                            focus_pid,
+                            &event,
+                            source_pid,
                             cfg.marquee.opacity,
                             crate::notifier::toast::ToastDurations::from_secs(
                                 cfg.notification.toast_info_secs,

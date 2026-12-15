@@ -184,6 +184,8 @@ fn parse_github_event(event_type: &str, payload: &Value) -> NotificationEvent {
         },
         pid: None,
         todo: None,
+        expires_at: None,
+        device_state: None,
     }
 }
 
@@ -263,6 +265,8 @@ fn parse_gitlab_event(event_type: &str, payload: &Value) -> NotificationEvent {
         },
         pid: None,
         todo: None,
+        expires_at: None,
+        device_state: None,
     }
 }
 

@@ -14,6 +14,8 @@ fn sample_event() -> NotificationEvent {
         url: Some("https://example.com/pr/42".into()),
         pid: None,
         todo: None,
+        expires_at: None,
+        device_state: None,
     }
 }
 
@@ -85,31 +87,122 @@ fn wire_format_matches_protocol_doc() {
 }
 
 #[test]
+fn desktop_platforms_are_explicit_and_unknown_platforms_are_tolerated() {
+    for (platform, expected) in [
+        (Platform::Windows, "\"windows\""),
+        (Platform::Macos, "\"macos\""),
+        (Platform::Linux, "\"linux\""),
+    ] {
+        assert_eq!(serde_json::to_string(&platform).unwrap(), expected);
+    }
+
+    let hello: ClientMessage = serde_json::from_str(
+        r#"{"v":1,"type":"hello","platform":"windows","app_version":"0.1.0"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        hello,
+        ClientMessage::Hello {
+            platform: Platform::Windows,
+            ..
+        }
+    ));
+    let future: Platform = serde_json::from_str("\"freebsd\"").unwrap();
+    assert_eq!(future, Platform::Unknown);
+}
+
+#[test]
 fn missing_v_field_defaults_to_one() {
     let ping: ServerMessage = serde_json::from_str(r#"{"type":"ping","ts":1}"#).unwrap();
     assert!(matches!(ping, ServerMessage::Ping { v: 1, .. }));
 }
 
 #[test]
-fn auth_token_response_matches_protocol_doc() {
-    let response: AuthTokenResponse =
-        serde_json::from_str(r#"{"api_token":"user-token"}"#).unwrap();
-    assert_eq!(response.api_token, "user-token");
+fn auth_required_reason_is_optional_and_forward_compatible() {
+    let legacy: ServerMessage =
+        serde_json::from_str(r#"{"v":1,"type":"auth_required","method":"token"}"#).unwrap();
+    assert!(matches!(
+        legacy,
+        ServerMessage::AuthRequired { reason: None, .. }
+    ));
+
+    let expired: ServerMessage = serde_json::from_str(
+        r#"{"v":1,"type":"auth_required","method":"basic","reason":"token_expired"}"#,
+    )
+    .unwrap();
+    assert!(matches!(
+        expired,
+        ServerMessage::AuthRequired {
+            reason: Some(AuthRequiredReason::TokenExpired),
+            ..
+        }
+    ));
 }
 
 #[test]
-fn registration_user_info_is_optional_and_backward_compatible() {
-    let legacy: RegisterDeviceResponse =
-        serde_json::from_str(r#"{"device_id":"dev-1","ws_token":"ws-1"}"#).unwrap();
-    assert!(legacy.user.is_none());
+fn authentication_and_registration_use_correlated_websocket_messages() {
+    let authenticate = ClientMessage::Authenticate {
+        v: 1,
+        request_id: "req-auth".into(),
+        credentials: AuthCredentials::Basic {
+            username: "alice".into(),
+            password: "secret".into(),
+        },
+    };
+    assert_eq!(
+        serde_json::to_value(authenticate).unwrap(),
+        serde_json::json!({
+            "v": 1,
+            "type": "authenticate",
+            "request_id": "req-auth",
+            "method": "basic",
+            "username": "alice",
+            "password": "secret"
+        })
+    );
 
-    let current: RegisterDeviceResponse = serde_json::from_str(
-        r#"{"device_id":"dev-1","ws_token":"ws-1","user":{"username":"alice","display_name":"Alice"}}"#,
+    let registered: ServerMessage = serde_json::from_str(
+        r#"{"v":1,"type":"device_registered","request_id":"req-register","device_id":"dev-1","ws_token":"ws-1","user":{"username":"alice","display_name":"Alice"}}"#,
     )
     .unwrap();
-    let user = current.user.unwrap();
-    assert_eq!(user.username, "alice");
-    assert_eq!(user.display_name.as_deref(), Some("Alice"));
+    match registered {
+        ServerMessage::DeviceRegistered {
+            request_id,
+            registration,
+            ..
+        } => {
+            assert_eq!(request_id, "req-register");
+            assert_eq!(registration.device_id, "dev-1");
+            let user = registration.user.unwrap();
+            assert_eq!(user.username, "alice");
+            assert_eq!(user.display_name.as_deref(), Some("Alice"));
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+}
+
+#[test]
+fn domestic_push_providers_and_revocations_roundtrip() {
+    for provider in [
+        PushProvider::Firebase,
+        PushProvider::Huawei,
+        PushProvider::Honor,
+        PushProvider::Xiaomi,
+        PushProvider::Oppo,
+        PushProvider::Vivo,
+        PushProvider::Meizu,
+    ] {
+        let encoded = serde_json::to_string(&provider).unwrap();
+        assert_eq!(
+            serde_json::from_str::<PushProvider>(&encoded).unwrap(),
+            provider
+        );
+    }
+
+    let revoked: ServerMessage =
+        serde_json::from_str(r#"{"v":1,"type":"credentials_revoked","reason":"token_revoked"}"#)
+            .unwrap();
+    assert!(matches!(revoked, ServerMessage::CredentialsRevoked { .. }));
 }
 
 #[test]
@@ -133,6 +226,65 @@ fn todo_payload_is_optional_and_roundtrips() {
     assert_eq!(todo.id, "todo-123");
     assert_eq!(todo.text, "Release");
     assert_eq!(todo.completed, None);
+}
+
+#[test]
+fn interaction_feedback_and_capabilities_roundtrip() {
+    let server_hello = ServerMessage::Hello {
+        v: 1,
+        server_time: "2025-01-01T12:00:00+08:00".into(),
+        missed_events: 0,
+        capabilities: CLIENT_CAPABILITIES
+            .iter()
+            .map(|value| value.to_string())
+            .collect(),
+    };
+    let encoded = serde_json::to_string(&server_hello).unwrap();
+    assert!(encoded.contains("notification_feedback"));
+    assert!(encoded.contains("backfill_state"));
+    assert!(encoded.contains("expiration"));
+
+    let feedback = ClientMessage::NotificationFeedback {
+        v: 1,
+        event_id: "event-1".into(),
+        action: NotificationFeedbackAction::Opened,
+        occurred_at: "2025-01-01T12:01:00+08:00".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(feedback).unwrap(),
+        serde_json::json!({
+            "v": 1,
+            "type": "notification_feedback",
+            "event_id": "event-1",
+            "action": "opened",
+            "occurred_at": "2025-01-01T12:01:00+08:00"
+        })
+    );
+}
+
+#[test]
+fn expiry_and_device_state_are_optional_and_control_reminders() {
+    let mut event = sample_event();
+    assert!(event.expires_at.is_none());
+    assert!(event.device_state.is_none());
+    assert!(!event.is_expired_at(Local::now()));
+    assert!(!event.was_handled());
+
+    event.expires_at = Some(Local::now() - chrono::Duration::seconds(1));
+    assert!(event.is_expired_at(Local::now()));
+    event.expires_at = None;
+    event.device_state = Some(NotificationDeviceState {
+        opened_at: Some(Local::now()),
+        closed_at: None,
+        popup_shown: true,
+    });
+    assert!(event.was_handled());
+
+    let decoded: NotificationEvent =
+        serde_json::from_str(&serde_json::to_string(&event).unwrap()).unwrap();
+    let state = decoded.device_state.unwrap();
+    assert!(state.opened_at.is_some());
+    assert!(state.popup_shown);
 }
 
 #[test]

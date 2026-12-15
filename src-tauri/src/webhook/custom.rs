@@ -171,6 +171,8 @@ pub fn parse_custom_event(
         url: None,
         pid,
         todo,
+        expires_at: None,
+        device_state: None,
     }
 }
 

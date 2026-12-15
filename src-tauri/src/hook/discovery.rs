@@ -84,9 +84,9 @@ pub async fn scan(app: &AppHandle, state: &AppState, notify: bool) -> Result<(),
     if !candidates.is_empty() {
         let chinese = language == "zh";
         let title = if chinese {
-            "发现可接入的 CLI".to_string()
+            "发现可接入的 Agent".to_string()
         } else {
-            "CLI Hook available".to_string()
+            "Agent Hook available".to_string()
         };
         let names = candidates
             .iter()
@@ -94,9 +94,9 @@ pub async fn scan(app: &AppHandle, state: &AppState, notify: bool) -> Result<(),
             .collect::<Vec<_>>()
             .join(", ");
         let body = if chinese {
-            format!("检测到 {names}。安装 CLI Hook 后可接收任务和审批提醒。")
+            format!("检测到 {names}。安装 Agent Hook 后可接收任务和审批提醒。")
         } else {
-            format!("Detected {names}. Install the CLI Hook to receive task and approval alerts.")
+            format!("Detected {names}. Install the Agent Hook to receive task and approval alerts.")
         };
         crate::notifier::toast::enqueue_cli_hook(
             app,

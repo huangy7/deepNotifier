@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::notifier::dispatcher::NotificationEvent;
+use dn_core::NotificationDeviceState;
 
 pub struct NotificationHistory {
     path: PathBuf,
@@ -75,6 +76,22 @@ impl NotificationHistory {
         self.events.iter().any(|e| e.id == id)
     }
 
+    pub fn update_device_state(&mut self, id: &str, state: NotificationDeviceState) -> bool {
+        let Some(event) = self.events.iter_mut().find(|event| event.id == id) else {
+            return false;
+        };
+        event.device_state = Some(state);
+        self.save();
+        true
+    }
+
+    pub fn device_state(&self, id: &str) -> Option<NotificationDeviceState> {
+        self.events
+            .iter()
+            .find(|event| event.id == id)
+            .and_then(|event| event.device_state.clone())
+    }
+
     pub fn clear(&mut self) {
         self.events.clear();
         self.save();
@@ -107,6 +124,8 @@ mod tests {
             url: None,
             pid: None,
             todo: None,
+            expires_at: None,
+            device_state: None,
         }
     }
 
@@ -137,6 +156,30 @@ mod tests {
         drop(restored);
 
         assert!(NotificationHistory::load(&dir, 2).is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn interaction_state_survives_reload() {
+        let dir = config_dir("interaction-state");
+        let mut history = NotificationHistory::load(&dir, 3);
+        history.push(event("one"));
+        let opened_at = chrono::Local::now();
+        assert!(history.update_device_state(
+            "one",
+            NotificationDeviceState {
+                opened_at: Some(opened_at),
+                closed_at: None,
+                popup_shown: true,
+            }
+        ));
+        drop(history);
+
+        let restored = NotificationHistory::load(&dir, 3);
+        let state = restored.device_state("one").unwrap();
+        assert_eq!(state.opened_at, Some(opened_at));
+        assert!(state.closed_at.is_none());
+        assert!(state.popup_shown);
         fs::remove_dir_all(dir).ok();
     }
 

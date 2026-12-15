@@ -1,0 +1,13 @@
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <CustomAction
+      Id="DeepNotifierHookCleanupPrompt"
+      FileKey="Path"
+      ExeCommand="--uninstall-hooks-prompt"
+      Execute="immediate"
+      Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="DeepNotifierHookCleanupPrompt" Before="RemoveFiles"><![CDATA[Installed AND REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE AND UILevel > 2]]></Custom>
+    </InstallExecuteSequence>
+  </Fragment>
+</Wix>

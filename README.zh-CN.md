@@ -10,7 +10,7 @@
 |------|------|
 | **Webhook** | 接收 GitHub / GitLab / Bitbucket / 自定义 webhook 事件 |
 | **Poll** | 定时轮询 HTTP 端点，解析 JSON 通知 |
-| **CLI Hook** | 向 CLI AI 辅助工具（Claude Code、Codex、Kimi Code 等）注入 hook，接收任务完成、通知、审批超时提醒 |
+| **Agent Hook** | 向 AI 编程 Agent（Claude Code、Codex、Kimi Code 等）注入 hook，接收任务完成、通知、审批超时提醒 |
 | **通知** | 声音、应用内弹窗（Bitbucket 风格）、滚动字幕 |
 | **勿扰模式** | 定时 DND 计划，按周重复，静音通知 |
 | **番茄钟** | 番茄工作法 + 待办任务，支持远程拉取/推送 |
@@ -60,14 +60,14 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 定时 GET/POST 指定端点，解析响应中的 JSON 通知。支持自定义请求头、请求体、轮询间隔和超时时间。
 
-### CLI Hook
+### Agent Hook
 
-向 CLI AI 辅助工具、WorkBuddy 桌面版及 Google Antigravity（Claude Code、Codex、OpenCode、Gemini CLI、Antigravity、Kiro、CodeBuddy、WorkBuddy、Qoder、Kimi Code、DeepSeek Harness）注入 hook，让它们的事件变成通知。在 **设置 → CLI Hook** 的「CLI 接入」中按工具安装或使用「安装所选」，在「CLI 提醒」中配置通知行为。
+向 AI 编程 Agent、WorkBuddy 桌面版及 Google Antigravity（Claude Code、Codex、OpenCode、Gemini CLI、Antigravity、Kiro、CodeBuddy、WorkBuddy、Qoder、Kimi Code、DeepSeek Harness）注入 hook，让它们的事件变成通知。在 **设置 → Agent Hook** 的「Agent 接入」中按工具安装或使用「安装所选」，在「Agent 提醒」中配置通知行为。
 
 | 提醒 | 触发时机 |
 |------|----------|
-| **停止** | CLI 一轮任务执行完毕时 |
-| **通知** | CLI 发出通知、需要关注时 |
+| **停止** | Agent 一轮任务执行完毕时 |
+| **通知** | Agent 发出通知、需要关注时 |
 | **审批超时** | 审批等待超过配置的秒数未处理时 |
 
 每个事件可独立开关声音和滚动字幕通道。

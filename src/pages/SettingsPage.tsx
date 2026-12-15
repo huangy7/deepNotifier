@@ -78,15 +78,15 @@ export function SettingsPage() {
     );
   }
 
-  const allSections: { id: Section; label: string; icon: typeof Globe }[] = [
-    { id: "general", label: t.settings.sections.general, icon: Globe },
-    { id: "notification", label: t.settings.sections.notifications, icon: Bell },
-    { id: "subscription", label: t.settings.sections.subscription, icon: Webhook },
-    { id: "poll", label: t.settings.sections.poll, icon: Rss },
-    { id: "hook", label: t.settings.sections.hook, icon: Terminal },
-    { id: "dnd", label: t.settings.sections.dnd, icon: Moon },
-    { id: "pomodoro", label: t.settings.sections.pomodoro, icon: Clock },
-    { id: "help", label: t.settings.sections.help, icon: CircleHelp },
+  const allSections: { id: Section; label: string; title: string; icon: typeof Globe }[] = [
+    { id: "general", label: t.settings.nav.general, title: t.settings.sections.general, icon: Globe },
+    { id: "notification", label: t.settings.nav.notifications, title: t.settings.sections.notifications, icon: Bell },
+    { id: "subscription", label: t.settings.nav.subscription, title: t.settings.sections.subscription, icon: Webhook },
+    { id: "poll", label: t.settings.nav.poll, title: t.settings.sections.poll, icon: Rss },
+    { id: "hook", label: t.settings.nav.hook, title: t.settings.sections.hook, icon: Terminal },
+    { id: "dnd", label: t.settings.nav.dnd, title: t.settings.sections.dnd, icon: Moon },
+    { id: "pomodoro", label: t.settings.nav.pomodoro, title: t.settings.sections.pomodoro, icon: Clock },
+    { id: "help", label: t.settings.nav.help, title: t.settings.sections.help, icon: CircleHelp },
   ];
   const sections = isMobile
     ? MOBILE_SECTIONS.map((id) => allSections.find((section) => section.id === id)!)
@@ -264,7 +264,7 @@ export function SettingsPage() {
           <ArrowLeft size={17} /> {t.mobile.back}
         </button>
         <h2 className="mb-4 px-1 text-lg font-semibold text-text">
-          {sections.find((section) => section.id === activeSection)?.label}
+          {sections.find((section) => section.id === activeSection)?.title}
         </h2>
         <div className="rounded-md border border-border-subtle bg-white p-4 shadow-sm">
           {renderSection()}
@@ -290,9 +290,10 @@ export function SettingsPage() {
 
       <div className="flex gap-2 flex-1 overflow-hidden max-sm:flex-col">
         <div className="w-40 shrink-0 space-y-0.5 max-sm:w-full max-sm:flex max-sm:space-y-0 max-sm:gap-1 max-sm:overflow-x-auto">
-          {sections.map(({ id, label, icon: Icon }) => (
+          {sections.map(({ id, label, title, icon: Icon }) => (
             <button
               key={id}
+              title={title}
               onClick={() => setActiveSection(id)}
               className={cn(
                 "w-full flex items-center gap-2.5 px-3 py-2 rounded-sm text-sm transition-all duration-150",
@@ -304,9 +305,9 @@ export function SettingsPage() {
             >
               <Icon
                 size={14}
-                className={activeSection === id ? "text-accent" : "text-text-muted"}
+                className={cn("shrink-0", activeSection === id ? "text-accent" : "text-text-muted")}
               />
-              {label}
+              <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{label}</span>
             </button>
           ))}
         </div>
@@ -314,7 +315,7 @@ export function SettingsPage() {
         <div className="flex-1 overflow-auto pr-1 max-sm:min-h-0">
           <div className="bg-white border border-border-subtle rounded-md p-5 shadow-sm">
             <h2 className="text-sm font-semibold mb-4 text-text">
-              {sections.find((s) => s.id === activeSection)?.label}
+              {sections.find((s) => s.id === activeSection)?.title}
             </h2>
             {renderSection()}
           </div>

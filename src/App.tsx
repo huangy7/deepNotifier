@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Routes, Route, useNavigate } from "react-router-dom";
-import { onEvent } from "@/lib/tauri";
+import { api, onEvent } from "@/lib/tauri";
 import { ConfigProvider, useConfig } from "@/hooks/useConfig";
 import { usePushTokenBridge } from "@/hooks/usePushTokenBridge";
 import { I18nProvider } from "@/i18n/I18nProvider";
@@ -10,6 +10,7 @@ import { PomodoroPage } from "@/pages/PomodoroPage";
 import { TodoPage } from "@/pages/TodoPage";
 import { SettingsPage } from "@/pages/SettingsPage";
 import { usePlatform } from "@/hooks/usePlatform";
+import type { ServerAuthChallenge } from "@/types";
 
 function AppInner() {
   const { config, loading, reload } = useConfig();
@@ -18,11 +19,27 @@ function AppInner() {
   usePushTokenBridge();
 
   useEffect(() => {
+    api.getMobileServerStatus().then((items) => {
+      const pending = items.find((item) => item.auth_challenge);
+      if (pending) {
+        navigate(`/settings?section=subscription&server=${encodeURIComponent(pending.server_id)}`);
+      }
+    }).catch(() => {});
     const unlisten = onEvent<string[]>("open-cli-hook-settings", (cliIds) => {
       reload();
       navigate(`/settings?section=hook&cli=${encodeURIComponent(cliIds.join(","))}`);
     });
-    return () => { unlisten.then((cleanup) => cleanup()); };
+    const unlistenAuth = onEvent<ServerAuthChallenge>("server-auth-required", (challenge) => {
+      navigate(`/settings?section=subscription&server=${encodeURIComponent(challenge.server_id)}`);
+    });
+    const unlistenServerConfig = onEvent("server-config-changed", () => {
+      reload();
+    });
+    return () => {
+      unlisten.then((cleanup) => cleanup());
+      unlistenAuth.then((cleanup) => cleanup());
+      unlistenServerConfig.then((cleanup) => cleanup());
+    };
   }, [navigate, reload]);
 
   if (loading) {

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AppConfig, AppInfo, CliStatus, KokoroPackageStatus, NotificationEvent, ServerConfig, ServerStatus, TimerState, TodoItem, HookInstallResult } from "@/types";
+import type { AppConfig, AppInfo, CliStatus, GeneratedCertificateBundle, KokoroPackageStatus, NotificationEvent, ServerAuthChallenge, ServerAuthMethod, ServerStatus, TimerState, TodoItem, HookInstallResult } from "@/types";
 
 export const api = {
   getConfig: () => invoke<AppConfig>("get_config"),
@@ -9,6 +9,8 @@ export const api = {
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
   openUserGuide: (language: string) =>
     invoke<void>("open_user_guide", { language }),
+  openProtocolV1: (language: string) =>
+    invoke<void>("open_protocol_v1", { language }),
 
   getNotifications: (limit?: number) =>
     invoke<NotificationEvent[]>("get_notifications", { limit }),
@@ -72,21 +74,55 @@ export const api = {
 
   focusPendingPid: () => invoke<void>("focus_pending_pid"),
 
-  getMobileServerStatus: () => invoke<ServerStatus>("mobile_server_status"),
-  mobileServerRegister: (
+  getMobileServerStatus: () => invoke<ServerStatus[]>("mobile_server_status"),
+  mobileServerAdd: (
     serverUrl: string,
-    authMethod: ServerConfig["auth_method"],
+    caPem: string | null,
+    caName: string | null,
+    certificatePath: string | null,
+  ) =>
+    invoke<ServerAuthChallenge>("mobile_server_add", { serverUrl, caPem, caName, certificatePath }),
+  mobileServerUpdateUrl: (serverId: string, serverUrl: string) =>
+    invoke<ServerAuthChallenge>("mobile_server_update_url", { serverId, serverUrl }),
+  certificateGenerate: (host: string, caValidityDays: number, serverValidityDays: number) =>
+    invoke<GeneratedCertificateBundle>("certificate_generate", { host, caValidityDays, serverValidityDays }),
+  certificateExport: (path: string, contents: string, privateFile: boolean) =>
+    invoke<void>("certificate_export", { path, contents, private: privateFile }),
+  mobileServerSetCertificate: (serverId: string, certificatePath: string) =>
+    invoke<void>("mobile_server_set_certificate", { serverId, certificatePath }),
+  mobileServerClearCertificate: (serverId: string) =>
+    invoke<void>("mobile_server_clear_certificate", { serverId }),
+  mobileServerRegister: (
+    serverId: string,
+    authMethod: ServerAuthMethod,
     apiToken: string,
     username: string,
     password: string,
   ) =>
-    invoke<void>("mobile_server_register", { serverUrl, authMethod, apiToken, username, password }),
-  mobileServerConnect: (serverUrl?: string) =>
-    invoke<ServerConfig["auth_method"] | null>("mobile_server_connect", { serverUrl: serverUrl ?? null }),
-  mobileServerDisconnect: () => invoke<void>("mobile_server_disconnect"),
-  mobileServerUnregister: () => invoke<void>("mobile_server_unregister"),
-  mobilePushTokenUpdate: (token: string) =>
-    invoke<void>("mobile_push_token_update", { token }),
+    invoke<void>("mobile_server_register", { serverId, authMethod, apiToken, username, password }),
+  mobileServerConnect: (serverId: string, reauthenticate = false) =>
+    invoke<ServerAuthMethod | null>("mobile_server_connect", { serverId, reauthenticate }),
+  mobileServerDisconnect: (serverId: string) =>
+    invoke<void>("mobile_server_disconnect", { serverId }),
+  mobileServerUnregister: (serverId: string) =>
+    invoke<void>("mobile_server_unregister", { serverId }),
+  mobilePushTokenUpdate: (token: string, provider?: string) =>
+    invoke<void>("mobile_push_token_update", { token, provider }),
+  mobileNotificationFeedback: (
+    eventId: string,
+    action: "opened" | "closed",
+    serverUrl?: string,
+    occurredAt?: string,
+  ) => invoke<void>("mobile_notification_feedback", { eventId, action, serverUrl, occurredAt }),
+  getPendingNotificationFeedback: () =>
+    invoke<{
+      items: Array<{
+        event_id: string;
+        action: "opened" | "closed";
+        server_url?: string;
+        occurred_at?: string;
+      }>;
+    }>("getPendingNotificationFeedback"),
 
   // Debug / test
   debugFocusPid: (pid: number) =>

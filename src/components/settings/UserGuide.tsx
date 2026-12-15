@@ -10,16 +10,23 @@ import { api } from "@/lib/tauri";
 import { Button } from "@/components/ui/Button";
 import zhGuide from "../../../docs/user-guide.zh-CN.md?raw";
 import enGuide from "../../../docs/user-guide.md?raw";
+import zhProtocol from "../../../docs/protocol-v1.md?raw";
+import enProtocol from "../../../docs/protocol-v1.en.md?raw";
 
 interface Props {
+  document: "guide" | "protocol";
   onBack: () => void;
 }
 
-export function UserGuide({ onBack }: Props) {
+export function UserGuide({ document, onBack }: Props) {
   const t = useI18n();
   const { config } = useConfig();
   const { isMobile } = usePlatform();
-  const guide = config.general.language === "zh" ? zhGuide : enGuide;
+  const isProtocol = document === "protocol";
+  const guide = isProtocol
+    ? config.general.language === "zh" ? zhProtocol : enProtocol
+    : config.general.language === "zh" ? zhGuide : enGuide;
+  const title = isProtocol ? t.settings.help.protocolTitle : t.settings.help.manualTitle;
   const [openingLocal, setOpeningLocal] = useState(false);
   const [openLocalFailed, setOpenLocalFailed] = useState(false);
   const [openLocalError, setOpenLocalError] = useState("");
@@ -29,7 +36,11 @@ export function UserGuide({ onBack }: Props) {
     setOpenLocalFailed(false);
     setOpenLocalError("");
     try {
-      await api.openUserGuide(config.general.language);
+      if (isProtocol) {
+        await api.openProtocolV1(config.general.language);
+      } else {
+        await api.openUserGuide(config.general.language);
+      }
     } catch (error) {
       setOpenLocalFailed(true);
       setOpenLocalError(error instanceof Error ? error.message : String(error));
@@ -45,7 +56,7 @@ export function UserGuide({ onBack }: Props) {
           <ArrowLeft size={14} />
           {t.settings.help.back}
         </Button>
-        <span className="text-xs font-medium text-text-secondary">{t.settings.help.manualTitle}</span>
+        <span className="text-xs font-medium text-text-secondary">{title}</span>
         <div className="ml-auto flex items-center gap-2">
           {!isMobile && (
             <Button size="sm" variant="secondary" disabled={openingLocal} onClick={handleOpenLocal}>

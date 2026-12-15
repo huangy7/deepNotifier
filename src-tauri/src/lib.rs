@@ -1,3 +1,7 @@
+#[cfg(all(test, windows))]
+#[link(name = "resource", kind = "static")]
+extern "C" {}
+
 use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::RwLock;
@@ -21,10 +25,21 @@ mod webhook;
 
 use state::AppState;
 
+#[cfg(desktop)]
+pub use hook::uninstall::run_cli as uninstall_hooks_cli;
+#[cfg(desktop)]
+pub use mobile::cli::prepare_args as prepare_server_cli;
+
 /// Desktop-only startup: marquee/toast windows, CLI installation cache
 /// pre-warm, approval-session cleanup, and the system tray.
 #[cfg(desktop)]
 fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
+    #[cfg(target_os = "windows")]
+    if let Some(main) = app.get_webview_window("main") {
+        notifier::toast::strip_window_frame(&main);
+        let _ = main.set_shadow(false);
+    }
+
     // Configure the statically-defined marquee window (primary monitor).
     // Marquee windows are never hidden: they are parked off-screen and
     // kept visible so WebView2 never suspends their pages
@@ -112,7 +127,7 @@ fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn s
     // monitor bottom-right). Same lifecycle rules as the marquee
     // windows: never hidden, parked off-screen so WebView2 never
     // suspends the page. Unlike the marquee it must receive clicks
-    // (card body focuses the source terminal, × dismisses), so
+    // (card body switches to detail mode, × dismisses), so
     // ignore_cursor_events stays OFF; focusable(false) keeps it from
     // stealing focus when clicked.
     match tauri::WebviewWindowBuilder::new(
@@ -185,19 +200,28 @@ pub fn run() {
     // Initialize tracing for debug output
     tracing_subscriber::fmt::init();
 
-    // Auto-launch is a desktop-only feature; the plugin is not built on mobile.
     #[cfg_attr(not(desktop), allow(unused_mut))]
-    let mut builder = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    mobile::cli::apply_args(app, args).await;
+                });
+            }))
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .plugin(tauri_plugin_process::init());
+    }
+    let builder = builder
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init());
-    #[cfg(desktop)]
-    {
-        builder = builder.plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ));
-    }
 
     builder
         .setup(|app| {
@@ -256,7 +280,7 @@ pub fn run() {
 
             let state = AppState {
                 config: Arc::new(RwLock::new(app_config)),
-                config_dir,
+                config_dir: config_dir.clone(),
                 notification_tx: tx,
                 notification_rx: Arc::new(RwLock::new(Some(rx))),
                 dnd_active: Arc::new(RwLock::new(false)),
@@ -278,8 +302,18 @@ pub fn run() {
             #[cfg(desktop)]
             setup_desktop(app, &state)?;
 
-            // Alert-server connection manager (mobile client protocol).
+            // Remote alert-server connection manager.
             mobile::managed(app, &state)?;
+
+            #[cfg(desktop)]
+            {
+                mobile::cli::start_ipc_server(&app.handle(), &config_dir)?;
+                let args = std::env::args().collect::<Vec<_>>();
+                let app_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    mobile::cli::apply_args(app_handle, args).await;
+                });
+            }
 
             // Start notification dispatcher
             notifier::dispatcher::start(app.handle().clone(), state.clone());
@@ -329,6 +363,7 @@ pub fn run() {
                     commands::config_cmds::reset_config,
                     commands::config_cmds::get_app_info,
                     commands::config_cmds::open_user_guide,
+                    commands::config_cmds::open_protocol_v1,
                     commands::config_cmds::get_host_ip,
                     commands::config_cmds::get_wan_ip,
                     commands::notification_cmds::get_notifications,
@@ -350,6 +385,9 @@ pub fn run() {
                     commands::marquee_cmds::refresh_marquee_config,
                     notifier::marquee::get_marquee_state,
                     notifier::toast::get_toast_state,
+                    notifier::toast::get_notification_detail,
+                    notifier::toast::notification_detail_close,
+                    notifier::toast::notification_detail_resize,
                     notifier::toast::toast_dismiss,
                     notifier::toast::toast_activate,
                     notifier::toast::toast_keepalive,
@@ -370,11 +408,18 @@ pub fn run() {
                     commands::hook_cmds::check_cli_status,
                     hook::discovery::cli_hook_reminder_action,
                     mobile::mobile_server_status,
+                    mobile::mobile_server_add,
+                    mobile::mobile_server_update_url,
+                    mobile::certificates::certificate_generate,
+                    mobile::certificates::certificate_export,
+                    mobile::mobile_server_set_certificate,
+                    mobile::mobile_server_clear_certificate,
                     mobile::mobile_server_register,
                     mobile::mobile_server_connect,
                     mobile::mobile_server_disconnect,
                     mobile::mobile_server_unregister,
                     mobile::mobile_push_token_update,
+                    mobile::mobile_notification_feedback,
                 ]
             }
             #[cfg(not(desktop))]
@@ -385,6 +430,7 @@ pub fn run() {
                     commands::config_cmds::reset_config,
                     commands::config_cmds::get_app_info,
                     commands::config_cmds::open_user_guide,
+                    commands::config_cmds::open_protocol_v1,
                     commands::config_cmds::get_host_ip,
                     commands::config_cmds::get_wan_ip,
                     commands::notification_cmds::get_notifications,
@@ -404,11 +450,18 @@ pub fn run() {
                     commands::tts_cmds::get_kokoro_package_status,
                     commands::tts_cmds::download_kokoro_package,
                     mobile::mobile_server_status,
+                    mobile::mobile_server_add,
+                    mobile::mobile_server_update_url,
+                    mobile::certificates::certificate_generate,
+                    mobile::certificates::certificate_export,
+                    mobile::mobile_server_set_certificate,
+                    mobile::mobile_server_clear_certificate,
                     mobile::mobile_server_register,
                     mobile::mobile_server_connect,
                     mobile::mobile_server_disconnect,
                     mobile::mobile_server_unregister,
                     mobile::mobile_push_token_update,
+                    mobile::mobile_notification_feedback,
                 ]
             }
         })

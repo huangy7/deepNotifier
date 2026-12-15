@@ -1,4 +1,4 @@
-use crate::notifier::dispatcher::Severity;
+use crate::notifier::dispatcher::{NotificationEvent, Severity};
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -43,8 +43,10 @@ struct ToastItem {
     title: String,
     body: String,
     severity: Severity,
-    /// Terminal PID to focus when the card body is clicked.
+    /// Source terminal PID retained while click-to-focus is disabled.
+    #[allow(dead_code)]
     pid: Option<u32>,
+    event: Option<NotificationEvent>,
     action: Option<ToastAction>,
     /// Auto-dismiss after this long; None = sticky (manual close only).
     dwell: Option<Duration>,
@@ -64,6 +66,10 @@ impl ToastItem {
 }
 
 static LAST_STATE: OnceLock<RwLock<Option<ToastSnapshot>>> = OnceLock::new();
+static DETAIL_EVENT: OnceLock<RwLock<Option<NotificationEvent>>> = OnceLock::new();
+const DETAIL_WIDTH_LOGICAL: f64 = 560.0;
+const DETAIL_MIN_HEIGHT_LOGICAL: f64 = 180.0;
+const DETAIL_MAX_HEIGHT_LOGICAL: f64 = 520.0;
 
 /// Max cards on screen at once; extras wait in the pending queue.
 const MAX_VISIBLE: usize = 4;
@@ -122,15 +128,10 @@ pub const GAP_LOGICAL: f64 = 8.0;
 pub const PAD_LOGICAL: f64 = 8.0;
 const MARGIN_LOGICAL: f64 = 12.0;
 
-/// Strip residual frame styles from the toast window. Undecorated windows
-/// keep WS_CAPTION-adjacent styles; dropping the style bits removes the
-/// invisible resize borders, so force_geometry's side-border compensation
-/// simply measures 0. (The DWM undecorated shadow — a hard-edged rectangle
-/// on old Windows builds — is disabled at creation via `.shadow(false)`;
-/// DWMWA_NCRENDERING_POLICY was tried and rejected: it kills the glass frame
-/// Tauri's transparent windows composite through, leaving an opaque window.)
+/// Strip residual frame styles from undecorated windows. The main window
+/// uses its WebView resize handles after WS_THICKFRAME is removed.
 #[cfg(target_os = "windows")]
-pub fn strip_window_frame(window: &tauri::WebviewWindow) {
+fn strip_window_frame_impl(window: &tauri::WebviewWindow) {
     use windows::Win32::Foundation::HWND;
     use windows::Win32::UI::WindowsAndMessaging::*;
     let Ok(hwnd) = window.hwnd() else {
@@ -139,8 +140,8 @@ pub fn strip_window_frame(window: &tauri::WebviewWindow) {
     let hwnd = HWND(hwnd.0 as *mut core::ffi::c_void);
     unsafe {
         let style = GetWindowLongW(hwnd, GWL_STYLE);
-        let new_style = style & !((WS_BORDER.0 | WS_DLGFRAME.0 | WS_THICKFRAME.0) as i32);
-        SetWindowLongW(hwnd, GWL_STYLE, new_style);
+        let remove = WS_BORDER.0 | WS_DLGFRAME.0 | WS_THICKFRAME.0;
+        SetWindowLongW(hwnd, GWL_STYLE, style & !(remove as i32));
         let exstyle = GetWindowLongW(hwnd, GWL_EXSTYLE);
         let new_exstyle = exstyle
             & !((WS_EX_WINDOWEDGE.0
@@ -158,6 +159,11 @@ pub fn strip_window_frame(window: &tauri::WebviewWindow) {
             SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
         );
     }
+}
+
+#[cfg(target_os = "windows")]
+pub fn strip_window_frame(window: &tauri::WebviewWindow) {
+    strip_window_frame_impl(window);
 }
 
 struct Queue {
@@ -203,6 +209,7 @@ impl Queue {
     }
 
     /// Core queue mutation, kept app-handle-free so it is unit-testable.
+    #[cfg(test)]
     fn enqueue_item(
         &mut self,
         title: String,
@@ -211,7 +218,7 @@ impl Queue {
         pid: Option<u32>,
         dwell: Option<Duration>,
     ) {
-        self.enqueue_item_with_action(title, body, severity, pid, dwell, None);
+        self.enqueue_item_with_action(title, body, severity, pid, dwell, None, None);
     }
 
     fn enqueue_item_with_action(
@@ -221,6 +228,7 @@ impl Queue {
         severity: Severity,
         pid: Option<u32>,
         dwell: Option<Duration>,
+        event: Option<NotificationEvent>,
         action: Option<ToastAction>,
     ) {
         self.next_id += 1;
@@ -230,6 +238,7 @@ impl Queue {
             body,
             severity,
             pid,
+            event,
             action,
             dwell,
             entered_at: Instant::now(),
@@ -322,6 +331,10 @@ fn broadcast(app_handle: &tauri::AppHandle, snapshot: &ToastSnapshot) {
         tracing::warn!("Toast window not found, dropping broadcast");
         return;
     };
+    if detail_is_open() {
+        let _ = window.emit("toast-state", snapshot);
+        return;
+    }
     let count = snapshot.toasts.len();
     if count > 0 {
         place_bottom_right(&window, &snapshot.toasts);
@@ -343,16 +356,52 @@ pub fn enqueue(
     opacity: f32,
     durations: ToastDurations,
 ) {
+    enqueue_with_event(
+        app_handle, title, body, severity, pid, opacity, durations, None,
+    );
+}
+
+pub fn enqueue_event(
+    app_handle: &tauri::AppHandle,
+    event: &NotificationEvent,
+    pid: Option<u32>,
+    opacity: f32,
+    durations: ToastDurations,
+) {
+    enqueue_with_event(
+        app_handle,
+        &event.title,
+        &event.body,
+        event.severity.clone(),
+        pid,
+        opacity,
+        durations,
+        Some(event.clone()),
+    );
+}
+
+fn enqueue_with_event(
+    app_handle: &tauri::AppHandle,
+    title: &str,
+    body: &str,
+    severity: Severity,
+    pid: Option<u32>,
+    opacity: f32,
+    durations: ToastDurations,
+    event: Option<NotificationEvent>,
+) {
     let snapshot = {
         let mut q = queue_lock().lock().unwrap();
         q.opacity = opacity;
         let dwell = durations.for_severity(&severity);
-        q.enqueue_item(
+        q.enqueue_item_with_action(
             title.to_string(),
             body.to_string(),
             severity.clone(),
             pid,
             dwell,
+            event,
+            None,
         );
         tracing::info!(
             "Toast enqueue [{:?}]: '{}', visible={}, pending={}",
@@ -389,6 +438,7 @@ pub fn enqueue_cli_hook(
             Severity::Info,
             None,
             None,
+            None,
             Some(ToastAction::CliHook {
                 cli_ids,
                 install_label: install_label.into(),
@@ -416,15 +466,111 @@ fn dismiss_and_broadcast(app_handle: &tauri::AppHandle, id: u64) -> Option<Toast
 
 #[tauri::command]
 pub fn toast_dismiss(app_handle: tauri::AppHandle, id: u64) {
-    dismiss_and_broadcast(&app_handle, id);
+    if let Some(item) = dismiss_and_broadcast(&app_handle, id) {
+        if let Some(event) = item.event {
+            crate::mobile::submit_notification_feedback(
+                &app_handle,
+                event.id,
+                dn_core::NotificationFeedbackAction::Closed,
+            );
+        }
+    }
 }
 
-/// Card body clicked: focus the source terminal or open the requested settings page.
+fn detail_is_open() -> bool {
+    DETAIL_EVENT
+        .get()
+        .and_then(|lock| lock.read().ok())
+        .is_some_and(|event| event.is_some())
+}
+
+#[tauri::command]
+pub fn get_notification_detail() -> Option<NotificationEvent> {
+    DETAIL_EVENT
+        .get()
+        .and_then(|lock| lock.read().ok().and_then(|event| event.clone()))
+}
+
+fn place_notification_detail_with_height(window: &tauri::WebviewWindow, height: f64) {
+    let Some(monitor) = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.current_monitor().ok().flatten())
+    else {
+        return;
+    };
+    let scale = monitor.scale_factor();
+    let width = (DETAIL_WIDTH_LOGICAL * scale).round() as u32;
+    let height = (height * scale).round() as u32;
+    let x = monitor.position().x + (monitor.size().width as i32 - width as i32) / 2;
+    let y = monitor.position().y + (monitor.size().height as i32 - height as i32) / 2;
+    crate::notifier::marquee::force_geometry(window, x, y, width, height);
+}
+
+#[tauri::command]
+pub fn notification_detail_resize(window: tauri::WebviewWindow, height: f64) {
+    if window.label() != "toast" || !height.is_finite() {
+        return;
+    }
+    place_notification_detail_with_height(
+        &window,
+        height.clamp(DETAIL_MIN_HEIGHT_LOGICAL, DETAIL_MAX_HEIGHT_LOGICAL),
+    );
+    let _ = window.show();
+    let _ = window.set_focus();
+    let _ = window.emit("notification-detail-ready", ());
+}
+
+#[tauri::command]
+pub fn notification_detail_close(app_handle: tauri::AppHandle) {
+    if let Some(lock) = DETAIL_EVENT.get() {
+        if let Ok(mut current) = lock.write() {
+            *current = None;
+        }
+    }
+    if let Some(window) = app_handle.get_webview_window("toast") {
+        let _ = window.set_focusable(false);
+        let _ = window.emit("notification-detail-closed", ());
+    }
+    let (snapshot, has_work) = {
+        let queue = queue_lock().lock().unwrap();
+        (queue.snapshot(), !queue.is_idle())
+    };
+    broadcast(&app_handle, &snapshot);
+    if has_work {
+        ensure_scheduler(&app_handle);
+    }
+}
+
+fn open_notification_detail(app_handle: &tauri::AppHandle, event: &NotificationEvent) {
+    let lock = DETAIL_EVENT.get_or_init(|| RwLock::new(None));
+    if let Ok(mut current) = lock.write() {
+        *current = Some(event.clone());
+    }
+
+    let Some(window) = app_handle.get_webview_window("toast") else {
+        tracing::warn!("Toast window not found, cannot show notification detail");
+        return;
+    };
+    let _ = window.set_focusable(true);
+    if let Err(error) = window.emit("notification-detail", event) {
+        tracing::warn!("Failed to show notification detail: {error}");
+    }
+}
+
+/// Card body clicked: dismiss it and switch the toast window to detail mode.
+/// CLI installation reminders open their requested settings page instead.
 #[tauri::command]
 pub fn toast_activate(app_handle: tauri::AppHandle, id: u64) {
     if let Some(item) = dismiss_and_broadcast(&app_handle, id) {
-        if let Some(pid) = item.pid {
-            crate::notifier::window_focus::bring_pid_to_front(pid);
+        if let Some(event) = item.event {
+            crate::mobile::submit_notification_feedback(
+                &app_handle,
+                event.id.clone(),
+                dn_core::NotificationFeedbackAction::Opened,
+            );
+            open_notification_detail(&app_handle, &event);
         }
         if let Some(ToastAction::CliHook { cli_ids, .. }) = item.action {
             crate::hook::discovery::open_settings(&app_handle, cli_ids);
@@ -481,9 +627,13 @@ pub async fn toast_preview(
     Ok(())
 }
 
+fn should_park_idle(detail_open: bool, has_work: bool) -> bool {
+    !detail_open && !has_work
+}
+
 /// Start the expiry scheduler if it is not running. The task drops expired
 /// non-critical toasts, refills visible slots from the pending queue, and
-/// parks the window (then exits) once everything has drained.
+/// parks the window (then exits) once everything has drained and no detail is open.
 fn ensure_scheduler(app_handle: &tauri::AppHandle) {
     if SCHEDULER_RUNNING.swap(true, Ordering::SeqCst) {
         return;
@@ -494,15 +644,19 @@ fn ensure_scheduler(app_handle: &tauri::AppHandle) {
             tokio::time::sleep(Duration::from_millis(TICK_MS)).await;
             let idle = {
                 let mut q = queue_lock().lock().unwrap();
-                let changed = q.expire(Instant::now());
-                let idle = q.is_idle();
-                if changed {
-                    let snapshot = q.snapshot();
-                    // Drop the lock before touching windows/events.
-                    drop(q);
-                    broadcast(&handle, &snapshot);
+                if detail_is_open() {
+                    q.is_idle()
+                } else {
+                    let changed = q.expire(Instant::now());
+                    let idle = q.is_idle();
+                    if changed {
+                        let snapshot = q.snapshot();
+                        // Drop the lock before touching windows/events.
+                        drop(q);
+                        broadcast(&handle, &snapshot);
+                    }
+                    idle
                 }
-                idle
             };
             if idle {
                 // Reset the flag first, then re-check: an enqueue that slipped
@@ -516,10 +670,12 @@ fn ensure_scheduler(app_handle: &tauri::AppHandle) {
                     }
                     return; // a freshly spawned task took over
                 }
-                if let Some(window) = handle.get_webview_window("toast") {
-                    crate::notifier::marquee::park_marquee_window(&window);
+                if should_park_idle(detail_is_open(), has_work) {
+                    if let Some(window) = handle.get_webview_window("toast") {
+                        crate::notifier::marquee::park_marquee_window(&window);
+                    }
+                    clear_snapshot();
                 }
-                clear_snapshot();
                 return;
             }
         }
@@ -662,6 +818,41 @@ mod tests {
     }
 
     #[test]
+    fn dismissed_toast_retains_the_full_notification_event() {
+        let event = NotificationEvent {
+            id: "event-1".into(),
+            source: crate::notifier::dispatcher::NotificationSource::Custom,
+            event_type: "test".into(),
+            title: "Full title".into(),
+            body: "First line\nSecond line".into(),
+            severity: Severity::Info,
+            timestamp: chrono::Local::now(),
+            raw_payload: None,
+            url: Some("https://example.com/detail".into()),
+            pid: None,
+            todo: None,
+            expires_at: None,
+            device_state: None,
+        };
+        let mut q = Queue::default();
+        q.enqueue_item_with_action(
+            "Truncated".into(),
+            "Truncated".into(),
+            Severity::Info,
+            None,
+            None,
+            Some(event),
+            None,
+        );
+
+        let restored = q.dismiss_item(1).unwrap().event.unwrap();
+        assert_eq!(restored.id, "event-1");
+        assert_eq!(restored.title, "Full title");
+        assert_eq!(restored.body, "First line\nSecond line");
+        assert_eq!(restored.url.as_deref(), Some("https://example.com/detail"));
+    }
+
+    #[test]
     fn expire_drops_old_timed_keeps_sticky() {
         let mut q = Queue::default();
         q.enqueue_item("old".into(), String::new(), Severity::Info, None, TEN_S);
@@ -680,6 +871,14 @@ mod tests {
         // Sticky never expires.
         assert!(!q.expire(now + Duration::from_secs(3600)));
         assert_eq!(visible_titles(&q), vec!["sticky"]);
+    }
+
+    #[test]
+    fn idle_scheduler_never_parks_an_open_detail() {
+        assert!(should_park_idle(false, false));
+        assert!(!should_park_idle(true, false));
+        assert!(!should_park_idle(false, true));
+        assert!(!should_park_idle(true, true));
     }
 
     #[test]

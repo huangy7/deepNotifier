@@ -160,16 +160,42 @@ npm run tauri build
 
 Suitable for running directly by double-clicking in a terminal without configured Rust/MSVC environment variables.
 
-### Embedding a Default Config at Build Time
+### Embedding Deployment Configuration at Build Time
 
-Set the `DEEPNOTIFIER_DEFAULT_CONFIG` environment variable to a TOML file during the build; its contents are **compiled into the binary** and become the defaults on first run (no `config.toml` yet) and on in-app "Reset configuration" — useful for distribution presets such as server URL, ports, or pull endpoints:
+Use a local `deploy.local` directory. The whole directory is excluded by `.gitignore`, so deployment addresses, updater public keys, and CAs are not committed to Git:
+
+```text
+deploy.local/
+├── client.toml           # First-run client defaults
+├── updater.json          # Optional: build-time updater configuration
+└── updater.example.json  # Local example, not used by builds
+```
+
+Pass the directory to the build script:
+
+```bat
+build-release.bat deploy.local
+```
+
+`client.toml` is a **partial overlay**: omitted fields retain the program defaults. See `src-tauri/resources/default-config.example.toml` for all fields. It applies on first launch (when no `config.toml` exists) and when the user explicitly resets configuration; application upgrades do not overwrite existing settings. Invalid TOML fails the build.
+
+`updater.json` uses the Tauri updater configuration format:
+
+```json
+{
+  "endpoints": [
+    "https://update.example.com/api/v1/apps/deep-notifier/updates/{{target}}/{{arch}}/{{current_version}}"
+  ],
+  "pubkey": "Tauri updater public key"
+}
+```
+
+The build script validates this file, generates `target/deployment/tauri-updater.json`, and merges it with Tauri `--config`. Update endpoints and the public key come only from build configuration; they are not exposed in the client's editable `config.toml`. Rename `updater.example.json` to `updater.json` to activate it. See the [update protocol](update-protocol.en.md) for API responses and signing requirements.
+
+The legacy standalone TOML argument remains supported:
 
 ```bash
 # Windows
-set DEEPNOTIFIER_DEFAULT_CONFIG=E:\path\to\defaults.toml
-build-release.bat
-
-# or pass it as the script argument (equivalent)
 build-release.bat E:\path\to\defaults.toml
 
 # macOS / Linux
@@ -177,18 +203,13 @@ export DEEPNOTIFIER_DEFAULT_CONFIG=/path/to/defaults.toml
 npm run tauri build
 ```
 
-Notes:
-
-- **Partial overlay**: only the fields you write are preset; everything else falls back to the built-in defaults. Template: `src-tauri/resources/default-config.example.toml`
-- **Build-time validation**: invalid TOML fails the build with a clear error — no broken binaries; editing the file triggers a rebuild
-- **When it applies**: first launch and config reset only; users with an existing `config.toml` are unaffected
-- **No secrets**: the contents ship inside the binary and are effectively public
+**Do not put private keys, passwords, or tokens in deployment configuration. Embedded content ships with the binary and is not secret.**
 
 ### Build Parameters
 
 ```bash
 # Compile binary only (no installer)
-npm run tauri build -- --bundles none
+npm run tauri build -- --no-bundle
 
 # Specify target platform (requires cross-compilation environment)
 npm run tauri build -- --target x86_64-pc-windows-msvc

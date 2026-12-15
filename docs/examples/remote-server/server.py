@@ -1,13 +1,13 @@
 # Python 3.10+; dependency: aiohttp
 # Run: python -m pip install aiohttp && python server.py
-import base64
 import os
 import uuid
 from datetime import datetime, timezone
 
 from aiohttp import WSMsgType, web
 
-clients: set[web.WebSocketResponse] = set()
+clients: dict[web.WebSocketResponse, str] = {}
+devices: dict[str, str] = {}
 
 
 def now() -> str:
@@ -18,56 +18,90 @@ def auth_method() -> str:
     return "basic" if os.getenv("DEMO_AUTH_METHOD") == "basic" else "token"
 
 
-def has_scheme(request: web.Request, scheme: str) -> bool:
-    return request.headers.get("Authorization", "").startswith(scheme)
+def hello() -> dict:
+    return {"v": 1, "type": "hello", "server_time": now(), "missed_events": 0}
+
+
+async def error(socket: web.WebSocketResponse, request_id: str | None, code: str, message: str) -> None:
+    await socket.send_json({
+        "v": 1, "type": "error", "request_id": request_id,
+        "code": code, "message": message, "retryable": False,
+    })
 
 
 async def websocket(request: web.Request) -> web.WebSocketResponse:
     socket = web.WebSocketResponse()
     await socket.prepare(request)
-    if not request.query.get("token"):
+    authenticated = False
+    registered = False
+    token = request.query.get("token")
+    if token:
+        device_id = devices.get(token)
+        if not device_id:
+            await error(socket, None, "unauthorized", "invalid ws_token")
+            await socket.close()
+            return socket
+        clients[socket] = device_id
+        registered = True
+        await socket.send_json(hello())
+    else:
         await socket.send_json({"v": 1, "type": "auth_required", "method": auth_method()})
-        await socket.close()
-        return socket
 
-    clients.add(socket)
     try:
-        await socket.send_json({
-            "v": 1,
-            "type": "hello",
-            "server_time": now(),
-            "missed_events": 0,
-        })
-        async for message in socket:
-            if message.type == WSMsgType.TEXT:
-                # A production server should validate hello, pong and ack messages.
-                print("client message:", message.data)
+        async for incoming in socket:
+            if incoming.type != WSMsgType.TEXT:
+                continue
+            try:
+                message = incoming.json()
+            except ValueError:
+                await error(socket, None, "invalid_request", "invalid JSON")
+                continue
+            kind = message.get("type")
+            request_id = message.get("request_id")
+            if kind == "authenticate":
+                valid = ((message.get("method") == "token" and message.get("api_token")) or
+                         (message.get("method") == "basic" and message.get("username") and message.get("password")))
+                if not valid or message.get("method") != auth_method():
+                    await error(socket, request_id, "unauthorized", "invalid credentials")
+                    continue
+                authenticated = True
+                response = {"v": 1, "type": "authenticated", "request_id": request_id}
+                if message.get("method") == "basic":
+                    response["api_token"] = "demo-api-token"
+                await socket.send_json(response)
+            elif kind == "register_device":
+                if not authenticated:
+                    await error(socket, request_id, "unauthorized", "authenticate first")
+                    continue
+                device_id = f"dev_{uuid.uuid4()}"
+                ws_token = f"wst_{uuid.uuid4()}"
+                devices[ws_token] = device_id
+                clients[socket] = device_id
+                registered = True
+                await socket.send_json({
+                    "v": 1, "type": "device_registered", "request_id": request_id,
+                    "device_id": device_id, "ws_token": ws_token,
+                    "user": {"username": "demo-user", "display_name": "Demo User"},
+                })
+                await socket.send_json(hello())
+            elif kind == "catch_up":
+                if not registered:
+                    await error(socket, request_id, "forbidden", "register first")
+                    continue
+                await socket.send_json({"v": 1, "type": "events", "request_id": request_id, "events": []})
+            elif kind in {"update_push_token", "unregister_device"}:
+                if not registered:
+                    await error(socket, request_id, "forbidden", "register first")
+                    continue
+                if kind == "unregister_device":
+                    clients.pop(socket, None)
+                    registered = False
+                await socket.send_json({"v": 1, "type": "operation_succeeded", "request_id": request_id})
+            elif kind == "notification_feedback":
+                print("feedback:", message.get("event_id"), message.get("action"))
     finally:
-        clients.discard(socket)
+        clients.pop(socket, None)
     return socket
-
-
-async def issue_token(request: web.Request) -> web.Response:
-    header = request.headers.get("Authorization", "")
-    try:
-        decoded = base64.b64decode(header.removeprefix("Basic ")).decode("utf-8")
-        username, password = decoded.split(":", 1)
-    except (ValueError, UnicodeDecodeError):
-        username = password = ""
-    if not header.startswith("Basic ") or not username or not password:
-        raise web.HTTPUnauthorized()
-    return web.json_response({"api_token": "demo-api-token"})
-
-
-async def register_device(request: web.Request) -> web.Response:
-    if not has_scheme(request, "Bearer "):
-        raise web.HTTPUnauthorized()
-    await request.json()  # Validate that the device registration body is JSON.
-    return web.json_response({
-        "device_id": "demo-device",
-        "ws_token": "demo-ws-token",
-        "user": {"username": "demo-user", "display_name": "Demo User"},
-    })
 
 
 async def push(request: web.Request) -> web.Response:
@@ -76,40 +110,27 @@ async def push(request: web.Request) -> web.Response:
     if severity not in {"Info", "Warning", "Critical"}:
         severity = "Info"
     event = {
-        "id": str(uuid.uuid4()),
-        "source": "Custom",
+        "id": str(uuid.uuid4()), "source": "Custom",
         "event_type": body.get("event_type") or "demo",
-        "title": body.get("title", ""),
-        "body": body.get("body", ""),
-        "severity": severity,
-        "timestamp": now(),
-        "url": body.get("url"),
+        "title": body.get("title", ""), "body": body.get("body", ""),
+        "severity": severity, "timestamp": now(), "url": body.get("url"),
         "raw_payload": None,
     }
     delivered = 0
-    for socket in list(clients):
-        if socket.closed:
-            clients.discard(socket)
+    for socket, device_id in list(clients.items()):
+        if not device_id or socket.closed:
+            clients.pop(socket, None)
             continue
-        try:
-            await socket.send_json({"v": 1, "type": "notification", "event": event})
-            delivered += 1
-        except ConnectionError:
-            clients.discard(socket)
+        await socket.send_json({"v": 1, "type": "notification", "event": event})
+        delivered += 1
     return web.json_response({"delivered_to": delivered})
-
-
-async def health(_: web.Request) -> web.Response:
-    return web.Response(text="ok")
 
 
 app = web.Application()
 app.router.add_get("/api/v1/ws", websocket)
-app.router.add_get("/healthz", health)
-app.router.add_post("/api/v1/auth/token", issue_token)
-app.router.add_post("/api/v1/devices", register_device)
+app.router.add_get("/healthz", lambda _: web.Response(text="ok"))
 app.router.add_post("/push", push)
 
 if __name__ == "__main__":
-    print("Demo server: http://0.0.0.0:3930; authentication:", auth_method())
+    print("WSS protocol demo on :3930; add TLS in front; authentication:", auth_method())
     web.run_app(app, host="0.0.0.0", port=3930)

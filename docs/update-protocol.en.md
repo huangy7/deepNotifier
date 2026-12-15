@@ -1,0 +1,106 @@
+# deepNotifier Update Protocol
+
+## Client behavior
+
+On desktop, open **Settings → Help & About → Check for Updates**. The client uses the update endpoints and public key embedded in the installer. They are not read from the editable `config.toml` and cannot be changed in the UI.
+
+The flow is: check → show release notes → user confirmation → download and signature verification → install and restart. Network failures are reported as errors, not as “latest version”. Mobile does not show this feature.
+
+## Build configuration
+
+Create the Git-ignored `deploy.local/updater.json`:
+
+```json
+{
+  "endpoints": [
+    "https://update.example.com/api/v1/apps/deep-notifier/updates/{{target}}/{{arch}}/{{current_version}}"
+  ],
+  "pubkey": "Tauri updater public key"
+}
+```
+
+Run `build-release.bat deploy.local`. The endpoints and public key are embedded at build time. Keep the updater private key only in the signing environment.
+
+## Check for an update
+
+```http
+GET /api/v1/apps/{app_id}/updates/{target}/{arch}/{current_version}
+Accept: application/json
+```
+
+Example:
+
+```http
+GET /api/v1/apps/deep-notifier/updates/windows/x86_64/0.1.0
+```
+
+- `app_id`: application identifier, such as `deep-notifier`.
+- `target`: `windows`, `linux`, or `darwin`.
+- `arch`: `x86_64`, `aarch64`, etc.
+- `current_version`: semantic version without a `v` prefix.
+
+This protocol has no channel. The server publishes stable releases only.
+
+### Update available: 200 OK
+
+```http
+Content-Type: application/json; charset=utf-8
+Cache-Control: no-store
+```
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "Added application updates and bug fixes",
+  "pub_date": "2026-12-14T02:00:00Z",
+  "url": "https://update.example.com/api/v1/apps/deep-notifier/releases/0.2.0/windows/x86_64/deepNotifier_0.2.0_x64-setup.exe",
+  "signature": "Complete contents of the installer's .sig file"
+}
+```
+
+`version` must be newer than the client. `url` must be an absolute URL for the requested target and architecture. `signature` is the `.sig` content, not a SHA-256 digest.
+
+### No update: 204 No Content
+
+Return `204` with no body when the client is current or no installer is published for its platform.
+
+### Errors
+
+- `400 Bad Request`: invalid version, target, or architecture.
+- `404 Not Found`: unknown application.
+- `429 Too Many Requests`: rate limit exceeded.
+- `500 Internal Server Error`: server failure.
+
+Network errors and non-204 error statuses are check failures, not “no update”.
+
+## Installer download
+
+Recommended routes:
+
+```http
+GET  /api/v1/apps/{app_id}/releases/{version}/{target}/{arch}/{filename}
+HEAD /api/v1/apps/{app_id}/releases/{version}/{target}/{arch}/{filename}
+```
+
+Validate that the filename belongs to the release; never concatenate untrusted path segments directly into a filesystem path. Support `Content-Length`, `ETag`, and `Range` where possible. Redirecting to HTTPS object storage or a CDN is also supported.
+
+## Signing and publishing
+
+Generate a keypair:
+
+```bash
+npx tauri signer generate -w updater-private.key --ci
+```
+
+Never commit the private key or place it in the download directory. Put the public key in `deploy.local/updater.json`.
+
+Sign the installer:
+
+```bash
+npx tauri signer sign deepNotifier_0.2.0_x64-setup.exe \
+  --private-key-path updater-private.key
+```
+
+Publish both the installer and its generated `.sig`. If the private key changes, old clients cannot verify packages signed by the new key.
+
+Use HTTPS in production. Current Tauri Updater release builds reject HTTP update endpoints. Do not use `dangerousInsecureTransportProtocol` to bypass HTTPS in production. HTTPS protects transport; the Tauri signature verifies installer authenticity. Neither replaces the other.

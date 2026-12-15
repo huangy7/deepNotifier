@@ -47,7 +47,17 @@
     "targets": "all",
     "resources": {
       "../docs/user-guide.zh-CN.md": "docs/user-guide.zh-CN.md",
-      "../docs/user-guide.md": "docs/user-guide.md"
+      "../docs/user-guide.md": "docs/user-guide.md",
+      "../docs/protocol-v1.md": "docs/protocol-v1.md",
+      "../docs/protocol-v1.en.md": "docs/protocol-v1.en.md"
+    },
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer/windows/installer-hooks.nsh"
+      },
+      "wix": {
+        "fragmentPaths": ["installer/windows/hook-cleanup.wxs"]
+      }
     },
     "icon": [
       "icons/32x32.png",

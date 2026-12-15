@@ -234,26 +234,49 @@ export interface HookInstallResult {
 export type ServerConnState = "offline" | "connecting" | "online";
 
 export type ServerAuthMethod = "token" | "basic";
+export type ServerAuthRequiredReason = "token_expired" | "token_revoked" | "unauthorized";
 
-export interface ServerConfig {
+export interface ServerEndpoint {
+  id: string;
   server_url: string;
   api_token: string;
   auth_method: ServerAuthMethod;
   device_id: string;
   ws_token: string;
-  push_token: string;
-  auto_connect: boolean;
   username: string;
   display_name: string;
+  tls_ca_pem: string;
+  tls_ca_name: string;
+}
+
+export interface ServerConfig {
+  endpoints: ServerEndpoint[];
+  auto_connect: boolean;
+  push_provider: string;
+  push_token: string;
+}
+
+export interface GeneratedCertificateBundle {
+  ca_certificate: string;
+  server_certificate: string;
+  server_key: string;
+}
+
+export interface ServerAuthChallenge {
+  server_id: string;
+  auth_method: ServerAuthMethod;
+  reason?: ServerAuthRequiredReason | null;
 }
 
 export interface ServerStatus {
+  server_id: string;
   state: ServerConnState;
   server_url: string;
   device_id: string;
   username: string;
   display_name: string;
   last_error: string | null;
+  auth_challenge?: ServerAuthChallenge | null;
 }
 
 export interface AppConfig {
@@ -276,6 +299,12 @@ export interface TodoEvent {
   completed?: boolean;
 }
 
+export interface NotificationDeviceState {
+  opened_at?: string;
+  closed_at?: string;
+  popup_shown?: boolean;
+}
+
 export interface NotificationEvent {
   id: string;
   source: NotificationSource;
@@ -287,6 +316,8 @@ export interface NotificationEvent {
   raw_payload?: unknown;
   url?: string;
   todo?: TodoEvent;
+  expires_at?: string;
+  device_state?: NotificationDeviceState;
 }
 
 export interface TimerState {

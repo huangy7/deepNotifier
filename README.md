@@ -10,7 +10,7 @@ Notification daemon for developers. Built with Rust + Tauri 2.
 |--------|-------------|
 | **Webhook** | Receive GitHub / GitLab / Bitbucket / custom webhook events |
 | **Poll** | Periodically poll HTTP endpoints and parse JSON notifications |
-| **CLI Hook** | Inject hooks into CLI AI assistants (Claude Code, Codex, Kimi Code, etc.) — get turn-finished, notification and approval-timeout alerts |
+| **Agent Hook** | Inject hooks into AI coding Agents (Claude Code, Codex, Kimi Code, etc.) — get turn-finished, notification and approval-timeout alerts |
 | **Notifications** | Sound, in-app toast popup (Bitbucket style), scrolling marquee |
 | **Do Not Disturb** | Scheduled DND plans, weekly repeat, mutes notifications |
 | **Pomodoro** | Pomodoro timer + todo tasks, with remote pull/push sync |
@@ -60,14 +60,14 @@ Configurable JSON paths (e.g. `repository.full_name`) and severity levels (Info 
 
 Periodically GET/POST an endpoint and parse JSON notifications from the response. Supports custom headers, request body, interval and timeout.
 
-### CLI Hook
+### Agent Hook
 
-Injects hooks into CLI AI assistants, WorkBuddy desktop and Google Antigravity (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Kiro, CodeBuddy, WorkBuddy, Qoder, Kimi Code, DeepSeek Harness) so their events become notifications. Under **Settings → CLI Hook**, use **CLI Connections** to install hooks per tool or via **Install Selected**, and **CLI Alerts** to configure notification behavior.
+Injects hooks into AI coding Agents, WorkBuddy desktop and Google Antigravity (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Kiro, CodeBuddy, WorkBuddy, Qoder, Kimi Code, DeepSeek Harness) so their events become notifications. Under **Settings → Agent Hook**, use **Agent Connections** to install hooks per tool or via **Install Selected**, and **Agent Alerts** to configure notification behavior.
 
 | Alert | Trigger |
 |-------|---------|
-| **Stop** | The CLI finishes a turn |
-| **Notification** | The CLI raises a notification needing attention |
+| **Stop** | The Agent finishes a turn |
+| **Notification** | The Agent raises a notification needing attention |
 | **Approval timeout** | An approval stays pending longer than the configured seconds |
 
 Each event can independently toggle sound and marquee channels.
@@ -140,7 +140,7 @@ Artifacts: `src-tauri/target/release/bundle/`
 
 ## Mobile (Android / iOS)
 
-The Tauri 2 mobile client connects to an alert server (implemented separately) and receives notifications over **WebSocket (foreground) + FCM/APNs (background)**. Mobile keeps: alert delivery, OS notifications, notification history, Pomodoro/Todo/DND. Desktop-only features (marquee, toast window, CLI Hook) are excluded.
+The Tauri 2 mobile client connects to an alert server (implemented separately) and receives notifications over **WebSocket (foreground) + FCM/APNs (background)**. Mobile keeps: alert delivery, OS notifications, notification history, Pomodoro/Todo/DND. Desktop-only features (marquee, toast window, Agent Hook) are excluded.
 
 - **Protocol**: [docs/protocol-v1.md](docs/protocol-v1.md) — the client-server contract for your alert server
 - **Demo server**: `cargo run -p dn-core --example demo_server` (local integration only)

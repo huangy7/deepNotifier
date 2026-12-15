@@ -1,220 +1,451 @@
 # deepNotifier 客户端-服务端协议 v1
 
-本协议是 deepNotifier 桌面端、移动端客户端与告警服务端之间的对接契约。服务端由独立程序实现（本仓库只含客户端与一个 demo 参考实现 `crates/dn-core/examples/demo_server.rs`）。类型定义见 `crates/dn-core/src/protocol.rs` 与 `models.rs`。
+本协议是 deepNotifier 桌面端、移动端客户端与告警服务端之间的对接契约。客户端业务操作统一使用 **WSS（TLS 加密的 WebSocket）**，不再交替调用客户端 HTTPS 接口。服务端由独立程序实现；本仓库包含客户端、共享 Rust 类型和 demo 参考实现。类型定义见 `crates/dn-core/src/protocol.rs` 与 `models.rs`。
 
-约定：
+## 1. 约定与通道
 
-- 所有 JSON 消息含 `"v": 1` 字段，为协议版本号。
-- 所有时间均为 RFC 3339 格式（带时区偏移）。
-- 开发环境允许纯文本 `ws://`，生产环境**必须**使用 `wss://`（TLS）。
+- 所有 JSON 消息包含 `"v": 1`。
+- 所有时间使用 RFC 3339，带时区偏移。
+- 客户端只接受 `wss://` 服务端地址，不接受明文 `ws://`；私有 CA 可按服务端导入。
+- WebSocket 地址为 `wss://<server>/api/v1/ws`。
+- 握手阶段仍可使用 HTTP 101/401/403/429/500；升级成功后，业务结果通过 JSON 消息表达。
+- 客户端请求包含唯一 `request_id`，对应响应必须带回相同值。推送消息不带 `request_id`。
+- 请求应设置超时；发送方必须能区分可重试错误和永久错误。
+- 敏感字段不得写入日志。TLS 不能防止服务端或代理记录明文凭据。
 
-## 1. 鉴权
+## 2. 凭证与标识
 
-| 凭据 | 用途 | 传递方式 |
-|------|------|----------|
-| `api_token` | 用户级凭据，由服务端管理；可直接填写，也可通过账密认证接口换取 | REST 请求头 `Authorization: Bearer <api_token>` |
-| 账号 / 密码 | 用户级凭据，仅用于换取 `api_token` | `POST /api/v1/auth/token` 使用 HTTP Basic Auth |
-| `ws_token` | 设备级凭据，由设备注册接口签发 | WebSocket URL query `?token=<ws_token>` |
+| 字段 | 所属 | 用途 |
+|------|------|------|
+| `api_token` | 用户 | 证明用户身份，用于认证和设备注册；可由账密换取 |
+| `device_id` | 设备 | 服务端生成的全局唯一设备标识，不是秘密 |
+| `ws_token` | 设备 | 后续断线重连时证明设备身份 |
+| `push_token` | 设备与推送厂商 | FCM 或国内厂商推送地址，不是 WebSocket 认证凭证 |
+| `push_provider` | 设备 | `firebase`、`huawei`、`honor`、`xiaomi`、`oppo`、`vivo`、`meizu` |
+| `event.id` | 通知事件 | 全局唯一，WS、补拉和系统 Push 的去重依据 |
 
-客户端首次使用流程：用户填写 `server_url` → App 建立不带 Token 的 WebSocket 连接 → 服务端先发送 `auth_required`，告知 `token` 或 `basic` 认证方式 → App 弹出对应认证窗口 → 用户直接填写 `api_token`，或输入账号/密码换取 `api_token` → App 调 `POST /api/v1/devices` 注册 → 保存返回的 `device_id` + `ws_token` → 建立带 `ws_token` 的已认证 WS 连接。认证方式由服务端决定，客户端不提供预选；密码只用于 Token 交换，客户端不保存密码。
+服务端应使用密码学安全随机数生成 Token，并优先保存 Token 哈希。`device_id` 可使用带 `dev_` 前缀的 UUID v4，不能使用硬件序列号或 MAC 地址代替。
 
-## 2. REST 接口
+## 3. 首次认证与设备注册
 
-### POST /api/v1/auth/token — 账密换取 API Token（可选实现）
+### 3.1 发现认证方式
 
-需要支持账号/密码认证时实现。请求使用 HTTP Basic Auth，无请求体：
-
-```http
-Authorization: Basic <base64(username:password)>
-```
-
-响应 200：
-
-```json
-{ "api_token": "<user-api-token>" }
-```
-
-认证失败返回 401。客户端取得 Token 后，设备注册、注销和 push token 更新仍统一使用 Bearer Token。
-
-### POST /api/v1/devices — 注册设备
-
-请求：
-
-```json
-{
-  "platform": "android",
-  "push_token": "fcm-or-apns-token，可省略",
-  "name": "Pixel 8"
-}
-```
-
-`platform` 取值：`android` | `ios`。
-
-响应 200：
-
-```json
-{ "device_id": "dev_x7f3a9", "ws_token": "wst_4b8c..." }
-```
-
-认证注册成功后，服务端可同时返回可选 `user` 对象，App 会在连接状态中展示：
-
-```json
-{
-  "device_id": "dev_x7f3a9",
-  "ws_token": "wst_4b8c...",
-  "user": { "username": "alice", "display_name": "Alice" }
-}
-```
-
-`username` 为用户名，`display_name` 为可选显示名称。旧服务端省略整个 `user` 对象即可保持兼容。
-
-### DELETE /api/v1/devices/{device_id} — 注销设备
-
-响应 204。App 内「注销/断开」按钮调用。
-
-### POST /api/v1/devices/{device_id}/push-token — 更新推送 token
-
-请求：`{ "push_token": "..." }`，响应 204。
-
-FCM/APNs 的 device token 会被系统轮换，App 每次拿到新 token 都必须调用此接口。`push_token` 为 FCM token（Android 与 iOS 统一走 Firebase，服务端只需对接 FCM）。
-
-### GET /api/v1/events?since=<rfc3339> — 断线补拉
-
-返回自 `since` 之后的事件，**最多 200 条**，按时间升序：
-
-```json
-{ "events": [ /* NotificationEvent 数组 */ ] }
-```
-
-### GET /healthz — 健康检查
-
-响应 200，body 任意。
-
-## 3. WebSocket（前台通道，客户端主动发起）
-
-- 认证发现地址：`wss://<server>/api/v1/ws`（不带 `token`）
-- 已认证连接地址：`wss://<server>/api/v1/ws?token=<ws_token>`
-- 未认证连接建立后，**服务端先**发送 `auth_required`；客户端完成 REST 认证和设备注册后重新连接。
-- 已认证连接建立后，**服务端先**发送 `hello`，客户端回以 `hello`。
-
-### 服务端 → 客户端
+客户端建立不带 Token 的 WSS 连接。服务端必须先发送：
 
 ```json
 { "v": 1, "type": "auth_required", "method": "token" }
 { "v": 1, "type": "auth_required", "method": "basic" }
-{ "v": 1, "type": "hello", "server_time": "2025-01-01T12:00:00+08:00", "missed_events": 0 }
-{ "v": 1, "type": "notification", "event": { /* NotificationEvent */ } }
+```
+
+此连接暂时不能接收业务通知。`reason` 只用于已有凭证失效后的重新认证，可取 `token_expired`、`token_revoked`、`unauthorized`；首次接入省略。
+
+### 3.2 在同一条 WSS 上认证
+
+Token 认证：
+
+```json
+{
+  "v": 1,
+  "type": "authenticate",
+  "request_id": "req-auth-1",
+  "method": "token",
+  "api_token": "dnp_..."
+}
+```
+
+账密认证：
+
+```json
+{
+  "v": 1,
+  "type": "authenticate",
+  "request_id": "req-auth-1",
+  "method": "basic",
+  "username": "alice",
+  "password": "..."
+}
+```
+
+成功响应：
+
+```json
+{
+  "v": 1,
+  "type": "authenticated",
+  "request_id": "req-auth-1",
+  "api_token": "dnp_..."
+}
+```
+
+Token 认证可省略响应中的 `api_token`。账密认证必须返回新取得的 `api_token`，密码只用于本次认证，客户端不保存密码。
+
+### 3.3 在同一条 WSS 上注册设备
+
+```json
+{
+  "v": 1,
+  "type": "register_device",
+  "request_id": "req-register-1",
+  "platform": "android",
+  "push_provider": "huawei",
+  "push_token": "...",
+  "name": "Pixel 8"
+}
+```
+
+PC 可省略 `push_provider` 和 `push_token`。推送 Token 尚未就绪时可省略，待取得后补报。
+
+成功响应：
+
+```json
+{
+  "v": 1,
+  "type": "device_registered",
+  "request_id": "req-register-1",
+  "device_id": "dev_550e8400-e29b-41d4-a716-446655440000",
+  "ws_token": "wst_...",
+  "user": { "username": "alice", "display_name": "Alice" }
+}
+```
+
+`user` 可省略。注册成功后，服务端直接认证并绑定**当前连接**，随后进入正常 `hello` 流程；客户端无需关闭后重连。`ws_token` 保存给后续重连使用。
+
+## 4. 重连、心跳与补拉
+
+### 4.1 已注册设备重连
+
+客户端连接：
+
+```text
+wss://<server>/api/v1/ws?token=<ws_token>
+```
+
+服务端验证后先发送 `hello`：
+
+```json
+{
+  "v": 1,
+  "type": "hello",
+  "server_time": "2026-12-10T12:00:00+08:00",
+  "missed_events": 2,
+  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+}
+```
+
+客户端回复：
+
+```json
+{
+  "v": 1,
+  "type": "hello",
+  "platform": "windows",
+  "app_version": "0.1.0",
+  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+}
+```
+
+双方只启用能力交集，未知能力名必须忽略。`missed_events > 0` 时客户端执行补拉。
+
+### 4.2 心跳
+
+服务端每 25 秒发送：
+
+```json
 { "v": 1, "type": "ping", "ts": 1700000000 }
 ```
 
-- `auth_required.method`：服务端要求的认证方式。`token` 表示直接填写 API Token；`basic` 表示通过账密接口换取 API Token。服务端发送后可关闭发现连接。
-- `hello.missed_events`：本次断线期间积压的事件数。大于 0 时客户端应调用 `GET /api/v1/events?since=<本地最后一条事件时间>` 补拉（然后按 `event.id` 去重合并）。
-- `notification.event.raw_payload` 恒为 `null`（体积控制），需要原始载荷时走补拉接口。
-
-### 客户端 → 服务端
+客户端回复相同 `ts` 的 `pong`：
 
 ```json
-{ "v": 1, "type": "hello", "platform": "android", "app_version": "0.2.0" }
 { "v": 1, "type": "pong", "ts": 1700000000 }
-{ "v": 1, "type": "ack", "ids": ["<event-id>"] }
 ```
 
-- **心跳**：服务端每 25 秒发一次 `ping`，客户端回 `pong`（`ts` 原样返回）。连续 2 次未收到 `pong`，服务端断开连接。
-- `ack`：客户端成功落库/展示后回执，服务端可据此做送达统计（可选实现）。
+连续两次未回复可断开连接。心跳只表示连接存活，不证明认证状态。移动端后台暂停心跳不等于设备被注销或凭证失效。
 
-## 4. 事件载荷 NotificationEvent
-
-与桌面端内部模型完全一致（`crates/dn-core/src/models.rs`）：
+### 4.3 断线补拉
 
 ```json
 {
-  "id": "550e8400-e29b-41d4-a716-446655440000",
-  "source": "GitHub",
-  "event_type": "pull_request.opened",
-  "title": "PR #42 opened",
-  "body": "feat: add mobile support",
-  "severity": "Info",
-  "timestamp": "2025-01-01T12:00:00+08:00",
-  "url": "https://github.com/org/repo/pull/42",
-  "raw_payload": null,
-  "pid": null
+  "v": 1,
+  "type": "catch_up",
+  "request_id": "req-events-1",
+  "device_id": "dev_...",
+  "since": "2026-12-10T11:59:00+08:00"
 }
 ```
 
-| 字段 | 说明 |
-|------|------|
-| `id` | UUID v4，全局唯一，**去重依据** |
-| `source` | `GitHub` / `GitLab` / `Bitbucket` / `Custom` / `Poll` / `Timer` / `Pomodoro` / `System` / `Hook`（PascalCase；`Poll`/`Hook` 带字符串参数） |
-| `event_type` | 平台事件类型，如 `pull_request.opened`、`push`、自定义字符串 |
-| `severity` | `Info` / `Warning` / `Critical` |
-| `timestamp` | 事件产生时间 |
-| `url` | 可空，点击通知时的跳转地址 |
-| `raw_payload` | 可空，WS 通道恒为 null |
-| `pid` | 可空，桌面端专用（进程焦点），服务端推送时给 null 或省略 |
-| `todo` | 可空；存在时表示待办通知，包含 `id`、`text`、`due_date` 和可选 `completed` |
+首次补拉可省略 `since`。响应按时间升序返回最多 200 条：
+
+```json
+{
+  "v": 1,
+  "type": "events",
+  "request_id": "req-events-1",
+  "events": []
+}
+```
+
+客户端按 `event.id` 去重。服务端应持久化事件后再投递，以支持补拉。
+
+## 5. 实时通知与回执
+
+服务端通过已绑定设备的 WSS 下发：
+
+```json
+{
+  "v": 1,
+  "type": "notification",
+  "event": {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "source": "GitHub",
+    "event_type": "pull_request.opened",
+    "title": "PR #42 opened",
+    "body": "feat: add mobile support",
+    "severity": "Info",
+    "timestamp": "2026-12-10T12:00:00+08:00",
+    "url": "https://github.com/org/repo/pull/42",
+    "raw_payload": null,
+    "pid": null,
+    "expires_at": null,
+    "device_state": null
+  }
+}
+```
+
+`source` 为 `GitHub`、`GitLab`、`Bitbucket`、`Custom`、`Poll`、`Timer`、`Pomodoro`、`System`、`Hook`。`severity` 为 `Info`、`Warning`、`Critical`。WS 通道的 `raw_payload` 恒为 `null`。
+
+`expires_at` 到期后，事件仍入库和同步待办，但不再弹窗、发声、滚动字幕或生成系统提醒。`device_state` 主要由补拉使用；当前设备已有 `opened_at` 或 `closed_at` 时仍入库，但不再强提醒。
+
+客户端成功落库或展示后可发送：
+
+```json
+{ "v": 1, "type": "ack", "ids": ["550e8400-e29b-41d4-a716-446655440000"] }
+```
+
+只有用户明确打开或关闭时才发送回执：
+
+```json
+{
+  "v": 1,
+  "type": "notification_feedback",
+  "event_id": "550e8400-e29b-41d4-a716-446655440000",
+  "action": "opened",
+  "occurred_at": "2026-12-10T12:02:00+08:00"
+}
+```
+
+`action` 为 `opened` 或 `closed`。超时消失、队列淘汰、程序关闭窗口和进程退出不得发送 `closed`。点击后通知随之消失也只发送 `opened`。断线期间的操作先暂存，重连后发送。服务端按 `(device_id, event_id)` 幂等保存回执，不得混用其他设备状态。
 
 ### 待办通知
 
-待办使用 `event_type: "todo"`，并携带 `todo` 对象：
+待办使用 `event_type: "todo"` 并携带：
 
 ```json
 {
-  "id": "550e8400-e29b-41d4-a716-446655440001",
-  "source": "Custom",
-  "event_type": "todo",
-  "title": "发布新版本",
-  "body": "完成安装包验证后发布",
-  "severity": "Info",
-  "timestamp": "2026-08-01T12:00:00+08:00",
-  "raw_payload": null,
-  "todo": {
-    "id": "todo-123",
-    "text": "发布新版本",
-    "due_date": "2026-08-01",
-    "completed": false
-  }
+  "id": "todo-123",
+  "text": "发布新版本",
+  "due_date": "2026-08-01",
+  "completed": false
 }
 ```
 
-`todo.id` 是任务的稳定标识，客户端据此新增或更新待办；`id` 仍是通知事件的去重标识，状态更新事件应使用新的事件 ID。`completed` 省略时不会覆盖用户本地的完成状态。普通通知省略整个 `todo` 字段即可保持兼容。客户端的「接收到待办时自动加入待办列表」只控制是否写入任务列表，不影响通知和历史记录。
+`todo.id` 是任务的稳定标识；通知的 `event.id` 仍是事件去重标识，状态更新应使用新事件 ID。`completed` 省略时不覆盖本地完成状态。
 
-## 5. Push 推送（后台通道）
+## 6. 推送 Token 更新与客户端主动注销
 
-App 被杀/后台时靠系统推送。服务端职责：
-
-1. 设备**有活跃 WS 连接** → 只走 WS，不发 push。
-2. 设备**离线** → 调 FCM 发送（iOS 由 Firebase 转发为 APNs）：
-
-**Android（FCM data message）**：
+FCM 或厂商 Token 轮换后，客户端在可用的已认证 WSS 上补报：
 
 ```json
 {
-  "message": {
-    "token": "<fcm token>",
-    "data": {
-      "v": "1",
-      "type": "notification",
-      "event": "{\"id\":\"...\",\"title\":\"...\"}"
-    }
-  }
+  "v": 1,
+  "type": "update_push_token",
+  "request_id": "req-push-1",
+  "device_id": "dev_...",
+  "push_provider": "xiaomi",
+  "push_token": "..."
 }
 ```
 
-`event` 为整个 NotificationEvent 的 **JSON 字符串**（FCM data 值只接受字符串）。App 原生层解析后构建系统通知。
+客户端主动注销：
 
-**iOS（Firebase 转发 APNs）**：alert 用 `title`/`body`，自定义 payload 同上结构。
+```json
+{
+  "v": 1,
+  "type": "unregister_device",
+  "request_id": "req-remove-1",
+  "device_id": "dev_..."
+}
+```
 
-去重：push 的 `event.id` 与 WS 可能重复到达（竞态），App 侧以 `event.id` 去重兜底。
+成功响应：
 
-## 6. 参考实现
+```json
+{ "v": 1, "type": "operation_succeeded", "request_id": "req-remove-1" }
+```
 
-`crates/dn-core/examples/demo_server.rs`：单文件 axum 实现，含 `/api/v1/ws`（未认证连接下发 `auth_required`，已认证连接广播 + ping）、`POST /api/v1/auth/token`（接受任意非空 Basic 凭据）、`POST /api/v1/devices`（固定凭据）、`POST /push`（模拟告警入口）。默认下发 `token`，设置 `DEMO_AUTH_METHOD=basic` 可改为下发账密认证。**不实现**设备持久化、FCM、补拉，仅供联调：
+## 7. 平台注销设备与吊销凭证
+
+平台操作先在服务端持久化生效，再尝试通知在线客户端。服务端发送后以 **1008 Policy Violation** 关闭连接。
+
+吊销检查覆盖连接建立的全部时机：
+
+1. WSS 握手时发现设备或凭证已吊销：直接返回 **401/403**，不升级连接，也不进入 `hello`。
+2. 握手已成功、但发送 `hello` 前发现吊销：不得发送 `hello`，改为发送对应的 `device_revoked` 或 `credentials_revoked`，随后以 1008 关闭。
+3. `hello` 完成后、在线期间发生吊销：通过现有 WSS 立即发送对应吊销消息，随后以 1008 关闭。
+
+客户端在收到 `hello` 前后都必须能处理这两种吊销消息。
+
+只注销一台设备：
+
+```json
+{ "v": 1, "type": "device_revoked", "reason": "deleted" }
+```
+
+客户端清除该设备的 `device_id` 和 `ws_token`，停止自动重连；即使 `api_token` 仍有效，也不得未经用户确认自动注册。
+
+吊销用户凭证：
+
+```json
+{ "v": 1, "type": "credentials_revoked", "reason": "token_revoked" }
+```
+
+客户端清除受影响凭证、停止自动重连并要求用户重新认证。如果因凭证泄露或要求所有设备退出而吊销 `api_token`，服务端应同时吊销由其签发的所有 `ws_token`，并逐条关闭对应连接。
+
+客户端离线时，后续握手和业务请求仍必须被拒绝。不得只依赖吊销消息或停止心跳。
+
+## 8. 统一错误
+
+```json
+{
+  "v": 1,
+  "type": "error",
+  "request_id": "req-auth-1",
+  "code": "unauthorized",
+  "message": "invalid credentials",
+  "retryable": false
+}
+```
+
+无对应请求时可省略 `request_id`。建议错误码：
+
+| 错误码 | 含义 | 客户端处理 |
+|------|------|------------|
+| `unauthorized` | 凭证无效或已失效 | 停止重试，按认证状态处理 |
+| `forbidden` | 设备或操作被禁止 | 不自动重试 |
+| `device_revoked` | 设备已注销 | 按第 7 节处理 |
+| `invalid_request` | 参数或消息格式错误 | 修改请求，不原样重试 |
+| `rate_limited` | 触发频率限制 | 退避后重试 |
+| `timeout` | 服务端处理超时 | 按幂等规则处理 |
+| `unavailable` | 临时服务异常 | 退避后重试 |
+| `internal` | 未知服务端错误 | 退避并记录脱敏日志 |
+
+## 9. 移动端后台推送
+
+移动端前台与 PC 一样使用 WSS。移动端后台或进程被冻结后，使用系统推送。服务端到推送厂商的外部接口不受客户端 WSS 协议限制。
+
+| `push_provider` | 通道 |
+|-----------------|------|
+| `firebase` | Firebase FCM；iOS 可由 Firebase 转发 APNs |
+| `huawei` | 华为 HMS Push |
+| `honor` | 荣耀推送 |
+| `xiaomi` | 小米推送 |
+| `oppo` | OPPO PUSH |
+| `vivo` | vivo PUSH |
+| `meizu` | 魅族推送 |
+
+App 按设备厂商取得对应 Token 并上报 `push_provider`。服务端根据厂商调用对应平台，保存每个厂商独立的凭据配置。国内 Android 不应假定 FCM 可用。厂商账号、应用审核、密钥和推送额度由部署方配置。
+
+通知数据至少包含：
+
+```json
+{
+  "v": "1",
+  "type": "notification",
+  "server_url": "wss://alert.example.com",
+  "event": "<完整 NotificationEvent 的 JSON 字符串>"
+}
+```
+
+FCM data 的值必须为字符串；其他厂商按其数据消息格式封装相同内容。原生层负责过期判断、系统通知展示、用户操作暂存和去重。推送与 WSS 竞态时仍以 `event.id` 去重。
+
+## 10. 完整全流程图
+
+下图同时覆盖首次接入、已注册设备重连、在线通知、移动端离线推送、用户回执和平台吊销。除“服务端 → 推送厂商”使用厂商要求的 HTTPS 接口外，deepNotifier 客户端业务操作均使用 WSS。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant App as deepNotifier（PC / 移动端）
+    participant Server as 告警服务端
+    participant Push as FCM / 国内厂商推送平台
+
+    App->>Server: 配置 wss:// 地址并建立未认证 WSS /api/v1/ws
+    Server-->>App: auth_required（token / basic）
+    alt Token 认证
+        App->>Server: authenticate（request_id，api_token）
+    else 账密认证
+        App->>Server: authenticate（request_id，username，password）
+    end
+    Server-->>App: authenticated（相同 request_id；basic 时返回新 api_token）
+    App->>Server: register_device（request_id，platform，push_provider，push_token，name）
+    Server->>Server: 生成 device_id 与 ws_token，保存设备关系并绑定当前连接
+    Server-->>App: device_registered（相同 request_id，device_id，ws_token，user）
+    Server-->>App: hello（server_time，missed_events，capabilities）
+    App-->>Server: hello（platform，app_version，capabilities）
+
+    opt missed_events > 0
+        App->>Server: catch_up（request_id，device_id，since）
+        Server-->>App: events（相同 request_id，按时间升序，最多 200 条）
+        App->>App: 按 event.id 去重、入库并处理补拉状态
+    end
+
+    loop 在线期间
+        Server-->>App: ping（ts）
+        App-->>Server: pong（相同 ts）
+    end
+
+    alt 设备在线：实时通知
+        Server->>Server: 生成并持久化 NotificationEvent
+        Server-->>App: notification（event，WS 通道 raw_payload=null）
+        App->>App: 去重、过期判断、入库、弹窗 / 声音 / 系统通知
+        App-->>Server: ack（event.id）
+    else 移动端离线或进程被冻结
+        Server->>Server: 生成并持久化 NotificationEvent
+        Server->>Push: 通过厂商 HTTPS 接口发送系统推送
+        Push-->>App: FCM / 国内厂商通道投递通知
+        App->>App: 原生层去重、过期判断、展示系统通知并暂存回执
+        App->>Server: 恢复后使用 ws_token 重连，补拉并上报暂存回执
+    end
+
+    opt 用户明确打开或关闭通知
+        App-->>Server: notification_feedback（event_id，action，occurred_at）
+        Server->>Server: 按 device_id + event_id 幂等保存状态
+    end
+
+    alt 平台注销单台设备
+        Server->>Server: 先使 device_id 与 ws_token 失效
+        Server-->>App: device_revoked（reason）
+        Server--xApp: 以 1008 Policy Violation 关闭 WSS
+        App->>App: 清除设备凭证并停止自动重连
+    else 平台吊销用户凭证
+        Server->>Server: 先使 api_token 及需要联动的 ws_token 失效
+        Server-->>App: credentials_revoked（reason）
+        Server--xApp: 以 1008 Policy Violation 关闭 WSS
+        App->>App: 清除受影响凭证并停止自动重连
+    else 客户端离线
+        Server->>Server: 持久化吊销状态，后续握手与业务请求返回拒绝
+    end
+```
+
+移动端后台心跳暂停只表示系统生命周期限制，不能作为吊销依据。所有吊销都先在服务端生效，在线消息只负责及时通知。
+
+## 11. 参考实现
 
 ```bash
 cargo run -p dn-core --example demo_server
 curl -X POST localhost:3930/push \
   -H "Content-Type: application/json" \
-  -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info"}'
+  -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info","expires_at":"2027-01-01T12:00:00+08:00"}'
 ```
 
-其他服务端示例位于 `docs/examples/remote-server/`：Go (`main.go`)、Node.js (`server.js`)、Python (`server.py`)、Java (`Main.java`)、C# (`Program.cs`)、C++ (`main.cpp`)、C (`main.c`)。它们展示相同的认证发现、设备注册和通知推送流程。各语言的依赖、启动命令、联调步骤与生产部署注意事项见 `docs/user-guide.zh-CN.md` 的「远程 WebSocket 订阅」。所有示例都只用于本地联调，不应原样部署到公网。
+Rust demo 使用内存设备和事件存储，覆盖认证、注册、当前连接绑定、补拉、通知、回执和过期处理。它不实现生产级持久化、真实 FCM/APNs 或国内厂商云端密钥。其他语言示例位于 `docs/examples/remote-server/`，仅用于本地联调。
