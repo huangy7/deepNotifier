@@ -179,6 +179,11 @@ fn strip_window_frame_impl(window: &tauri::WebviewWindow) {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
+pub fn strip_window_frame(_window: &tauri::WebviewWindow) {}
+
+/// Windows-only: remove the WS_BORDER/WS_DLGFRAME window styles that DWM draws
+/// as a frame around undecorated windows. Other platforms draw nothing to strip.
 #[cfg(target_os = "windows")]
 pub fn strip_window_frame(window: &tauri::WebviewWindow) {
     strip_window_frame_impl(window);

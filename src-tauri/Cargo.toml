@@ -16,7 +16,7 @@ toml = "0.8"
 
 [dependencies]
 dn-core = { path = "../crates/dn-core" }
-tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri = { version = "2", features = ["tray-icon", "image-png", "macos-private-api"] }
 tauri-plugin-shell = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
@@ -51,8 +51,10 @@ tauri = { version = "2", features = ["test"] }
 axum = { version = "0.8", features = ["ws"] }
 axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 
-[target.'cfg(any(target_os = "windows", target_os = "android"))'.dependencies]
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux", target_os = "android"))'.dependencies]
 rodio = "0.20"
+
+[target.'cfg(any(target_os = "windows", target_os = "android"))'.dependencies]
 sherpa-onnx = "2.0.3"
 tar = "0.4"
 bzip2 = "0.5"

@@ -229,6 +229,7 @@ pub fn run() {
 
     #[cfg_attr(not(desktop), allow(unused_mut))]
     let mut builder = tauri::Builder::default();
+    let context = tauri::generate_context!();
     #[cfg(desktop)]
     {
         builder = builder
@@ -242,8 +243,25 @@ pub fn run() {
                 tauri_plugin_autostart::MacosLauncher::LaunchAgent,
                 None,
             ))
-            .plugin(tauri_plugin_updater::Builder::new().build())
             .plugin(tauri_plugin_process::init());
+        let updater_configured = context
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .is_some_and(|config| {
+                config
+                    .get("endpoints")
+                    .and_then(|value| value.as_array())
+                    .is_some_and(|endpoints| !endpoints.is_empty())
+                    && config
+                        .get("pubkey")
+                        .and_then(|value| value.as_str())
+                        .is_some_and(|pubkey| !pubkey.is_empty())
+            });
+        if updater_configured {
+            builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        }
     }
     let builder = builder
         .plugin(tauri_plugin_shell::init())
@@ -502,7 +520,7 @@ pub fn run() {
                 ]
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building deepNotifier")
         .run(|app, event| {
             #[cfg(not(mobile))]
