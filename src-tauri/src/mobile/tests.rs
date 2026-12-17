@@ -1419,3 +1419,150 @@ async fn platform_revocations_clear_the_correct_credentials_without_reconnecting
     drop(credentials_server);
     std::fs::remove_dir_all(&config_dir).unwrap();
 }
+
+#[tokio::test]
+async fn socks5_handshake_connects_to_ipv4_target() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut greeting = [0u8; 3];
+        stream.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting, [5, 1, 0]);
+        stream.write_all(&[5, 0]).await.unwrap();
+        let mut head = [0u8; 8];
+        stream.read_exact(&mut head).await.unwrap();
+        assert_eq!(&head[..4], &[5, 1, 0, 1]);
+        assert_eq!(&head[4..8], &[10, 8, 27, 189]);
+        let mut port = [0u8; 2];
+        stream.read_exact(&mut port).await.unwrap();
+        assert_eq!(u16::from_be_bytes(port), 2444);
+        stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.unwrap();
+        let mut probe = [0u8; 4];
+        stream.read_exact(&mut probe).await.unwrap();
+        assert_eq!(&probe, b"ping");
+        stream.write_all(b"ok").await.unwrap();
+    });
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    socks5_connect(&mut client, "10.8.27.189", 2444, None)
+        .await
+        .unwrap();
+    client.write_all(b"ping").await.unwrap();
+    let mut reply = [0u8; 2];
+    client.read_exact(&mut reply).await.unwrap();
+    assert_eq!(&reply, b"ok");
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn http_proxy_connect_tunnel_succeeds() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).await.unwrap();
+            request.push(byte[0]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        assert!(request.starts_with("CONNECT 10.8.27.189:2444 HTTP/1.1\r\n"));
+        stream
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+    });
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    http_connect(&mut client, "10.8.27.189", 2444, None)
+        .await
+        .unwrap();
+    server.await.unwrap();
+}
+
+#[test]
+fn proxy_helpers_handle_no_proxy_credentials_and_ipv6() {
+    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "localhost"));
+    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "api.internal"));
+    assert!(no_proxy_matches("[::1],localhost", "::1"));
+    assert!(!no_proxy_matches("localhost,.internal", "example.com"));
+
+    let proxy = url::Url::parse("http://alice:p%40ss@proxy.corp:8080").unwrap();
+    assert_eq!(
+        proxy_credentials(&proxy).unwrap(),
+        Some((b"alice".to_vec(), b"p@ss".to_vec()))
+    );
+
+    let url = url::Url::parse("wss://[::1]:2444/ws").unwrap();
+    assert_eq!(parsed_host(&url).as_deref(), Some("::1"));
+}
+
+#[tokio::test]
+async fn socks5_username_password_auth_succeeds() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut greeting = [0u8; 4];
+        stream.read_exact(&mut greeting).await.unwrap();
+        assert_eq!(greeting, [5, 2, 0, 2]);
+        stream.write_all(&[5, 2]).await.unwrap();
+        let mut auth = [0u8; 13];
+        stream.read_exact(&mut auth).await.unwrap();
+        assert_eq!(&auth, b"\x01\x05alice\x05p@ss!".as_ref());
+        stream.write_all(&[1, 0]).await.unwrap();
+        let mut head = [0u8; 10];
+        stream.read_exact(&mut head).await.unwrap();
+        assert_eq!(&head[..4], &[5, 1, 0, 1]);
+        stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.unwrap();
+    });
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    socks5_connect(
+        &mut client,
+        "10.8.27.189",
+        2444,
+        Some((b"alice".to_vec(), b"p@ss!".to_vec())),
+    )
+    .await
+    .unwrap();
+    server.await.unwrap();
+}
+
+#[tokio::test]
+async fn http_proxy_connect_sends_basic_auth_for_ipv6_host() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = Vec::new();
+        let mut byte = [0u8; 1];
+        while !request.ends_with(b"\r\n\r\n") {
+            stream.read_exact(&mut byte).await.unwrap();
+            request.push(byte[0]);
+        }
+        let request = String::from_utf8(request).unwrap();
+        assert!(request.starts_with("CONNECT [::1]:2444 HTTP/1.1\r\n"));
+        assert!(request.contains("Proxy-Authorization: Basic YWxpY2U6cA==\r\n"));
+        stream
+            .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            .await
+            .unwrap();
+    });
+
+    let mut client = TcpStream::connect(addr).await.unwrap();
+    http_connect(&mut client, "::1", 2444, Some("YWxpY2U6cA=="))
+        .await
+        .unwrap();
+    server.await.unwrap();
+}
