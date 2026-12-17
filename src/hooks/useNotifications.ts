@@ -11,9 +11,16 @@ export function useNotifications(limit = 100) {
   }, [limit]);
 
   const clear = useCallback(async () => {
-    await api.clearNotifications();
-    setNotifications([]);
-  }, []);
+    const deleted = await api.clearNotifications();
+    await refresh();
+    return deleted;
+  }, [refresh]);
+
+  const clearBefore = useCallback(async (days: number) => {
+    const deleted = await api.clearNotificationsBefore(days);
+    await refresh();
+    return deleted;
+  }, [refresh]);
 
   useEffect(() => {
     refresh();
@@ -34,5 +41,5 @@ export function useNotifications(limit = 100) {
     };
   }, [refresh, limit]);
 
-  return { notifications, refresh, clear };
+  return { notifications, refresh, clear, clearBefore };
 }

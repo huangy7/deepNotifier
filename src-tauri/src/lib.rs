@@ -30,16 +30,9 @@ pub use hook::uninstall::run_cli as uninstall_hooks_cli;
 #[cfg(desktop)]
 pub use mobile::cli::prepare_args as prepare_server_cli;
 
-/// Desktop-only startup: marquee/toast windows, CLI installation cache
-/// pre-warm, approval-session cleanup, and the system tray.
+/// Auxiliary webviews are created after the main interface has painted.
 #[cfg(desktop)]
-fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
-    #[cfg(target_os = "windows")]
-    if let Some(main) = app.get_webview_window("main") {
-        notifier::toast::strip_window_frame(&main);
-        let _ = main.set_shadow(false);
-    }
-
+fn setup_notification_windows(app: &tauri::AppHandle) {
     // Configure the statically-defined marquee window (primary monitor).
     // Marquee windows are never hidden: they are parked off-screen and
     // kept visible so WebView2 never suspends their pages
@@ -121,7 +114,7 @@ fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn s
 
     // Park every marquee window below its ASSIGNED monitor (keeps each
     // window's DPI context pinned to its own screen).
-    notifier::marquee::park_all(&app.handle());
+    notifier::marquee::park_all(app);
 
     // Create the toast window (custom notification cards, primary
     // monitor bottom-right). Same lifecycle rules as the marquee
@@ -164,10 +157,38 @@ fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn s
     }
 
     tracing::info!(
-        "Marquee windows at startup: {:?}",
+        "Notification windows initialized: {:?}",
         app.webview_windows().keys().collect::<Vec<_>>()
     );
+    notifier::marquee::restore(app);
+    notifier::toast::restore(app);
+}
 
+#[cfg(desktop)]
+static NOTIFICATION_WINDOWS_INITIALIZED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(desktop)]
+fn initialize_notification_windows(app: tauri::AppHandle) {
+    let _ = app.clone().run_on_main_thread(move || {
+        if NOTIFICATION_WINDOWS_INITIALIZED.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            return;
+        }
+        setup_notification_windows(&app);
+    });
+}
+
+#[cfg(desktop)]
+#[tauri::command]
+fn main_window_ready(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        initialize_notification_windows(app);
+    });
+}
+
+/// Desktop-only startup: CLI discovery, approval-session cleanup, and system tray.
+#[cfg(desktop)]
+fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn std::error::Error>> {
     hook::discovery::start(app.handle().clone(), state.clone());
 
     // Clean up stale marker files from previous runs
@@ -191,6 +212,12 @@ fn setup_desktop(app: &mut tauri::App, state: &AppState) -> Result<(), Box<dyn s
 
     // Setup system tray
     tray::menu::create_tray(app)?;
+
+    let app_handle = app.handle().clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        initialize_notification_windows(app_handle);
+    });
 
     Ok(())
 }
@@ -232,29 +259,34 @@ pub fn run() {
                 .expect("Failed to resolve app config dir");
             std::fs::create_dir_all(&config_dir).ok();
 
-            // Extract built-in Klaudio sounds to config sounds directory
             #[cfg(desktop)]
-            notifier::embedded_sounds::extract_to(&config_dir.join("sounds"));
+            {
+                let sounds_dir = config_dir.join("sounds");
+                tauri::async_runtime::spawn_blocking(move || {
+                    notifier::embedded_sounds::extract_to(&sounds_dir);
+                });
+            }
 
             let app_config = config::persistence::load_or_create(&config_dir);
 
-            // Sync the OS auto-launch registration with the saved setting
-            // (e.g. after a reinstall the registry entry may be missing).
             #[cfg(desktop)]
             {
-                use tauri_plugin_autostart::ManagerExt;
-                let autostart = app.autolaunch();
+                let app_handle = app.handle().clone();
                 let want = app_config.general.run_on_startup;
-                if autostart.is_enabled().unwrap_or(false) != want {
-                    let r = if want {
-                        autostart.enable()
-                    } else {
-                        autostart.disable()
-                    };
-                    if let Err(e) = r {
-                        tracing::warn!("Failed to sync autostart registration: {}", e);
+                tauri::async_runtime::spawn_blocking(move || {
+                    use tauri_plugin_autostart::ManagerExt;
+                    let autostart = app_handle.autolaunch();
+                    if autostart.is_enabled().unwrap_or(false) != want {
+                        let result = if want {
+                            autostart.enable()
+                        } else {
+                            autostart.disable()
+                        };
+                        if let Err(error) = result {
+                            tracing::warn!("Failed to sync autostart registration: {}", error);
+                        }
                     }
-                }
+                });
             }
             let (tx, rx) =
                 tokio::sync::mpsc::channel::<notifier::dispatcher::NotificationEvent>(256);
@@ -307,7 +339,9 @@ pub fn run() {
 
             #[cfg(desktop)]
             {
-                mobile::cli::start_ipc_server(&app.handle(), &config_dir)?;
+                if let Err(error) = mobile::cli::start_ipc_server(&app.handle(), &config_dir) {
+                    tracing::warn!("CLI IPC is unavailable: {}", error);
+                }
                 let args = std::env::args().collect::<Vec<_>>();
                 let app_handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -362,12 +396,14 @@ pub fn run() {
                     commands::config_cmds::save_config,
                     commands::config_cmds::reset_config,
                     commands::config_cmds::get_app_info,
+                    main_window_ready,
                     commands::config_cmds::open_user_guide,
                     commands::config_cmds::open_protocol_v1,
                     commands::config_cmds::get_host_ip,
                     commands::config_cmds::get_wan_ip,
                     commands::notification_cmds::get_notifications,
                     commands::notification_cmds::clear_notifications,
+                    commands::notification_cmds::clear_notifications_before,
                     commands::notification_cmds::cli_alert_preview,
                     commands::notification_cmds::focus_pending_pid,
                     commands::notification_cmds::debug_focus_pid,
@@ -435,6 +471,7 @@ pub fn run() {
                     commands::config_cmds::get_wan_ip,
                     commands::notification_cmds::get_notifications,
                     commands::notification_cmds::clear_notifications,
+                    commands::notification_cmds::clear_notifications_before,
                     commands::timer_cmds::stop_timer,
                     commands::timer_cmds::pause_timer,
                     commands::timer_cmds::resume_timer,

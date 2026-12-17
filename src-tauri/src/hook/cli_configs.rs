@@ -1,5 +1,4 @@
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ConfigFormat {
@@ -15,7 +14,7 @@ pub struct CliMeta {
     pub _vendor: &'static str,
     pub stop_event: Option<&'static str>,
     pub notification_event: Option<&'static str>,
-    /// Prompt event used only to cache the latest user instruction.
+    /// Prompt event used to cache user instructions for completion notifications.
     pub prompt_event: Option<&'static str>,
     /// SessionStart event used by CLIs that expose a title only at startup.
     pub title_event: Option<&'static str>,
@@ -256,9 +255,70 @@ pub fn all_cli_metas() -> Vec<CliMeta> {
     ]
 }
 
+#[cfg(windows)]
+fn binary_in_directories(
+    binary: &str,
+    directories: &[PathBuf],
+    path_extensions: &[std::ffi::OsString],
+) -> bool {
+    let mut candidates = vec![std::ffi::OsString::from(binary)];
+    if Path::new(binary).extension().is_none() {
+        candidates.extend(path_extensions.iter().map(|extension| {
+            let mut candidate = std::ffi::OsString::from(binary);
+            candidate.push(extension);
+            candidate
+        }));
+    }
+    directories.iter().any(|directory| {
+        candidates
+            .iter()
+            .any(|candidate| directory.join(candidate).is_file())
+    })
+}
+
+#[cfg(windows)]
+fn binary_on_path(binary: &str, project_dir: &Path) -> bool {
+    let path_extensions = std::env::var_os("PATHEXT")
+        .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".into())
+        .to_string_lossy()
+        .split(';')
+        .filter(|extension| !extension.is_empty())
+        .map(std::ffi::OsString::from)
+        .collect::<Vec<_>>();
+    let directories = std::iter::once(project_dir.to_path_buf())
+        .chain(
+            std::env::var_os("PATH")
+                .as_deref()
+                .map(std::env::split_paths)
+                .into_iter()
+                .flatten(),
+        )
+        .collect::<Vec<_>>();
+    binary_in_directories(binary, &directories, &path_extensions)
+}
+
+#[cfg(not(windows))]
+fn binary_on_path(binary: &str, _project_dir: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::env::var_os("PATH")
+        .as_deref()
+        .map(std::env::split_paths)
+        .into_iter()
+        .flatten()
+        .any(|directory| {
+            let candidate = directory.join(binary);
+            candidate.is_file()
+                && candidate
+                    .metadata()
+                    .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+                    .unwrap_or(false)
+        })
+}
+
 /// Check if a CLI tool appears to be installed.
-/// Checks both the binary on PATH and sentinel config paths.
-pub fn check_cli_installed(meta: &CliMeta, project_dir: &std::path::Path) -> bool {
+/// Checks both sentinel config paths and binaries on PATH.
+pub fn check_cli_installed(meta: &CliMeta, project_dir: &Path) -> bool {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
 
     #[cfg(desktop)]
@@ -272,30 +332,6 @@ pub fn check_cli_installed(meta: &CliMeta, project_dir: &std::path::Path) -> boo
     #[cfg(desktop)]
     if meta.id == "antigravity" && crate::hook::antigravity::desktop_installed(&home) {
         return true;
-    }
-
-    // Check binaries on PATH
-    for bin in meta.binary_names {
-        let mut cmd = if cfg!(windows) {
-            Command::new("where")
-        } else {
-            Command::new("which")
-        };
-        cmd.arg(bin);
-        // `where`/`which` are console-subsystem executables: without
-        // CREATE_NO_WINDOW every probe flashes a black console window when
-        // the app runs as a GUI-subsystem process.
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x08000000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                return true;
-            }
-        }
     }
 
     // Check sentinel config paths
@@ -312,7 +348,9 @@ pub fn check_cli_installed(meta: &CliMeta, project_dir: &std::path::Path) -> boo
         }
     }
 
-    false
+    meta.binary_names
+        .iter()
+        .any(|binary| binary_on_path(binary, project_dir))
 }
 
 #[cfg(test)]
@@ -333,5 +371,23 @@ mod tests {
         for path in gemini.sentinel_paths {
             assert!(!antigravity.sentinel_paths.contains(path));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn direct_path_search_supports_pathext_exact_names_and_spaces() {
+        let directory =
+            std::env::temp_dir().join(format!("deepnotifier-path-search-{}", uuid::Uuid::new_v4()));
+        let with_spaces = directory.join("agent tools");
+        std::fs::create_dir_all(&with_spaces).unwrap();
+        std::fs::write(with_spaces.join("agent.cmd"), "").unwrap();
+        std::fs::write(with_spaces.join("exact.exe"), "").unwrap();
+        let directories = vec![with_spaces];
+        let extensions = vec![".EXE".into(), ".CMD".into()];
+
+        assert!(binary_in_directories("agent", &directories, &extensions));
+        assert!(binary_in_directories("exact.exe", &directories, &[]));
+        assert!(!binary_in_directories("missing", &directories, &extensions));
+        std::fs::remove_dir_all(directory).ok();
     }
 }

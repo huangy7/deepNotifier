@@ -30,6 +30,12 @@
 # id = "backup-alerts"
 # server_url = "wss://backup.example.com"
 
+# 通知提醒（默认仅开启弹窗通知）
+[notification]
+# sound_enabled = false
+# marquee_enabled = false
+# tray_enabled = true
+
 # Webhook 接收服务（GitHub/GitLab/Bitbucket/自定义/Agent Hook 打到这里）
 [webhook]
 # port = 3927

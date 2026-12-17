@@ -7,6 +7,7 @@ export const api = {
   saveConfig: (config: AppConfig) => invoke<void>("save_config", { config }),
   resetConfig: () => invoke<AppConfig>("reset_config"),
   getAppInfo: () => invoke<AppInfo>("get_app_info"),
+  mainWindowReady: () => invoke<void>("main_window_ready"),
   openUserGuide: (language: string) =>
     invoke<void>("open_user_guide", { language }),
   openProtocolV1: (language: string) =>
@@ -14,7 +15,9 @@ export const api = {
 
   getNotifications: (limit?: number) =>
     invoke<NotificationEvent[]>("get_notifications", { limit }),
-  clearNotifications: () => invoke<void>("clear_notifications"),
+  clearNotifications: () => invoke<number>("clear_notifications"),
+  clearNotificationsBefore: (olderThanDays: number) =>
+    invoke<number>("clear_notifications_before", { olderThanDays }),
   previewCliAlert: (eventType: "stop" | "notification" | "posttooluse", title: string, body: string) =>
     invoke<void>("cli_alert_preview", { eventType, title, body }),
 

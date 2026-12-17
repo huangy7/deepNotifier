@@ -1,7 +1,7 @@
 import { useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { ArrowLeft, ExternalLink, WifiOff } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { open } from "@tauri-apps/plugin-shell";
 import { useConfig } from "@/hooks/useConfig";
 import { usePlatform } from "@/hooks/usePlatform";
@@ -64,10 +64,6 @@ export function UserGuide({ document, onBack }: Props) {
               {openingLocal ? t.settings.help.openingLocal : t.settings.help.openLocal}
             </Button>
           )}
-          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 max-sm:hidden">
-            <WifiOff size={11} />
-            {t.settings.help.offline}
-          </span>
         </div>
       </div>
       {openLocalFailed && (

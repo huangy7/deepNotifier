@@ -62,7 +62,7 @@ The home page shows recent notifications in reverse chronological order. New not
 - **DND**: toggle Do Not Disturb mode
 - **Search**: search notification titles and content
 - **Filters**: filter by severity, source, or date range
-- **Clear All**: delete all notification history
+- **Clear Notifications**: delete notifications older than 7, 30, 90, or a custom number of days, or clear all history; the confirmation shows the exact cutoff time and the result reports the deleted count
 - **Popup state**: notifications that actually displayed a desktop popup start as **Popup not clicked**. Opening the details from either the popup or Notification Center changes the state to **Viewed** in real time and sends an `opened` receipt. “Viewed” means the notification was actively opened, not that the full content was read
 
 ---
@@ -161,7 +161,7 @@ Injects hook configurations into AI coding Agents so their events are pushed to 
 2. When an event fires inside the Agent, the hook POSTs it to `http://localhost:<port>/hook/cli`
 3. deepNotifier turns it into a notification through your configured channels
 
-Notification titles always contain the Agent name, with optional project name and latest prompt controlled by separate switches. If no prompt has been captured yet, the prompt portion is omitted. Multiline prompts are collapsed to one line and long prompts are truncated; prompt-capture events do not raise notifications themselves. Reinstall the Agent's Hook and restart that Agent after upgrading to this behavior.
+Notification titles always contain the Agent name, with optional project name and latest prompt controlled by separate switches. If no prompt has been captured yet, the prompt portion is omitted. Multiline prompts are collapsed to one line and long prompts are truncated; prompt-capture events do not raise notifications themselves. Kimi Code correlates prompts and completion events by turn ID, so a completion notification shows the prompt for its own turn even when multiple prompts are queued. Reinstall the Agent's Hook and restart that Agent after upgrading to this behavior.
 
 #### Configuration Steps
 
@@ -186,9 +186,9 @@ When an installed Agent does not have its Hook configured, a combined reminder c
 
 #### Event Notifications
 
-Under **Settings → Agent Hook → Agent Alerts**, three consistent event cards cover **Task Completed (Stop)**, **Needs Attention (Notification)**, and **Approval Timeout**. Each provides independent **popup / sound / marquee** switches. A channel fires only when both its global switch under **Settings → Notification Alerts** and its event switch here are enabled; globally disabled channels are labelled, and the header links directly to the global settings. The rules apply to every connected Agent, but Notification only fires for Agents that emit that event (currently Antigravity and DeepSeek do not).
+Under **Settings → Agent Hook → Agent Alerts**, a unified event matrix lists **Task Completed (Stop)**, **Needs Attention (Notification)**, and **Approval Timeout** as rows, with independent **popup / sound / marquee** switches in columns. A channel fires only when both its global switch under **Settings → Notification Alerts** and its event switch here are enabled. Globally disabled channels are labelled in their column headers, which link directly to the global settings. The rules apply to every connected Agent, but Notification only fires for Agents that emit that event (currently Antigravity and DeepSeek do not).
 
-Approval Timeout is enabled from its card header. Once enabled, set a 5–3600 second delay and its delivery channels. Sound selection and preview move to a separate row to avoid layout shifts. Every event card has **Test Alert**, which uses the real delivery pipeline and records the test in notification history. Popup duration, sound volume, TTS, and marquee appearance remain centralized under Notification Alerts:
+Approval Timeout is enabled from its row, where a 5–3600 second delay and delivery channels can be configured. Sound settings and **Test Alert** are anchored at the end of each row. Sound selection and preview open in a dialog, and tests use the real delivery pipeline and appear in notification history. Narrow screens present the same settings as collapsible cards. Popup duration, sound volume, TTS, and marquee appearance remain centralized under Notification Alerts:
 
 | Event | When it fires |
 |-------|---------------|
@@ -407,6 +407,160 @@ On upgrade, legacy todo polling endpoints are migrated to Notification Polling a
 
 ---
 
+## Notification Display Fields
+
+This section defines the display fields (v1) that notification sources use when submitting events to deepNotifier. Custom webhooks, WSS notifications, and mobile push messages share the same fields.
+
+### 1. Principles
+
+- Payloads are JSON.
+- `type`, `title`, `tag`, `description`, `body`, and `url` are **all optional**. They may be omitted or set to `null`; empty strings are treated as absent.
+- Clients must not reject a notification because any of these fields is missing.
+- Field names use lowercase snake_case; all six fields in this version are single words.
+- Unknown fields do not prevent ingestion. The original custom-webhook JSON remains available in `raw_payload`.
+
+### 2. Fields
+
+| Field | JSON type | Required | Meaning and presentation |
+|-------|-----------|----------|--------------------------|
+| `type` | string | No | Display classification such as `agent_hook`, `deployment`, or `security_alert`; it does not drive internal event routing |
+| `title` | string | No | Notification title. If absent, the client falls back to `tag`, `type`, or a localized “Notification” label |
+| `tag` | string | No | Short label such as `Agent Hook` or `Production`, displayed as a badge beside the title |
+| `description` | string | No | One- or two-sentence summary displayed above the body |
+| `body` | string | No | Multiline notification content. Use `\n` for line breaks; the client preserves them and allows text selection |
+| `url` | string | No | Destination link. When present, the client displays a “Proceed” button; otherwise the button is hidden |
+
+Absolute `https://` URLs are recommended. Sources should submit only trusted links and avoid credentials, tokens, or other secrets in URLs.
+
+#### 2.1 Field display colors
+
+The optional `styles` object lets a source set foreground and control-background colors independently for `type`, `title`, `tag`, `description`, and `body`:
+
+```json
+{
+  "styles": {
+    "type": { "color": "#00695C", "background_color": "#E0F2F1" },
+    "title": { "color": "#172B4D", "background_color": "#F5F7FA" },
+    "tag": { "color": "#6B21A8", "background_color": "#F3E8FF" },
+    "description": { "color": "#334155", "background_color": "#F8FAFC" },
+    "body": { "color": "#42526E", "background_color": "#F4F5F7" }
+  }
+}
+```
+
+Each field style has two optional properties:
+
+| Property | JSON type | Meaning |
+|----------|-----------|---------|
+| `color` | string | Field text color |
+| `background_color` | string | Field control background |
+
+- Use CSS color values such as `#RGB`, `#RRGGBB`, `#RRGGBBAA`, `rgb()`, `hsl()`, or standard color names.
+- `styles`, individual field styles, and both color properties are independently optional. Unset colors inherit the client theme.
+- A style affects only its corresponding field, never other fields or the global application theme. The `type` style also applies to the type badge and the bell icon at the top left of the detail view.
+- `url` has no color configuration. The client always renders the proceed button with its built-in theme and ignores and drops `styles.url` during parsing, including for historical events.
+- Sources are responsible for sufficient foreground/background contrast. Invalid CSS colors may be ignored by the client.
+
+#### 2.2 Agent Hook default palette
+
+Agent Hooks ingested through `/hook/cli` automatically receive `type: "agent_hook"`, `tag: "Agent Hook"`, and the following palette. Existing hooks require no script changes or reinstallation:
+
+| Field | Default foreground | Default background |
+|-------|--------------------|--------------------|
+| `type` | `#6D28D9` | `#F3E8FF` |
+| `tag` | `#6D28D9` | `#F3E8FF` |
+| `title` | `#312E81` | Theme default |
+| `description` | `#475569` | Theme default |
+| `body` | `#334155` | `#F8FAFC` |
+
+Defaults are merged per field and per color property. An Agent's explicit `type`, `tag`, or color property always wins; only omitted values use this palette.
+
+### 3. Complete example
+
+```json
+{
+  "type": "agent_hook",
+  "title": "Agent Hook automation completed",
+  "tag": "Agent Hook",
+  "description": "The external Agent Hook rule completed task analysis and state transitions.",
+  "body": "Execution details:\n- Source: external Agent Hook trigger (#HK-0824)\n- Flow: triggered → analyzed → updated → completed\n- Result: Success\n\nExecution log:\n[10:42:00] Callback received\n[10:42:05] Node analysis started\n[10:42:12] State updated to Success",
+  "url": "https://example.com/tasks/HK-0824"
+}
+```
+
+A partial payload is valid:
+
+```json
+{
+  "title": "Deployment completed",
+  "url": "https://example.com/deployments/42"
+}
+```
+
+An empty object also conforms to the display-field protocol:
+
+```json
+{}
+```
+
+### 4. Custom webhook
+
+After enabling the custom webhook, send a `POST` request to:
+
+```text
+http://127.0.0.1:<port>/webhook/custom
+Content-Type: application/json
+```
+
+Example:
+
+```bash
+curl -X POST http://127.0.0.1:3927/webhook/custom \
+  -H "Content-Type: application/json" \
+  -d '{
+    "type": "agent_hook",
+    "title": "Automation completed",
+    "tag": "Agent Hook",
+    "description": "All execution nodes were updated.",
+    "body": "Result: Success",
+    "url": "https://example.com/tasks/HK-0824"
+  }'
+```
+
+Existing `custom_title_path` and `custom_body_path` nested-path mappings remain supported. New sources should use the top-level fields defined here.
+
+Compatibility aliases:
+
+- `notification_type` is accepted as an input alias for `type`.
+- `link` is accepted as an input alias for `url`.
+
+New integrations should use the canonical `type` and `url` fields rather than aliases.
+
+### 5. WSS and system push
+
+The WSS `notification.event` object uses the same fields. The envelope continues to follow the [Client-Server Protocol v1](protocol-v1.en.md). In system push messages, `event` remains the complete `NotificationEvent` encoded as a JSON string.
+
+`type` and `event_type` have different purposes:
+
+- `type`: optional, source-defined display classification.
+- `event_type`: internal routing and automation identifier such as `stop`, `todo`, or `github.push`.
+
+Do not replace Hook or todo routing through `event_type` with the display-only `type` field.
+
+### 6. Metadata and graceful degradation
+
+The following metadata remains available for presentation and scheduling, outside the six display fields:
+
+- `source`: notification source.
+- `severity`: `Info`, `Warning`, and `Critical`, mapped to low, medium, and high priority styles.
+- `timestamp`: notification time.
+- `id`: deduplication across WSS, catch-up, and push.
+- `expires_at` and `device_state`: alert and feedback behavior.
+
+The UI hides empty badges and link buttons. Existing notifications without the new fields deserialize with defaults and require no history migration.
+
+---
+
 ## Mobile (Android / iOS)
 
 deepNotifier ships an Android / iOS client that acts as a "pocket receiver", so you get alerts even when away from your desk.
@@ -591,18 +745,7 @@ When the user explicitly opens or dismisses a notification, a server advertising
 
 The repository includes **Rust, Go, Node.js, Python, Java, C#, C++, and C** versions. Each demonstrates WSS authentication discovery, token/basic authentication, device registration, current-connection binding, and `/push` broadcasting. Token authentication is the default; set `DEMO_AUTH_METHOD=basic` to advertise username/password authentication instead. The Rust demo listens on `3930` by default; set `DEMO_PORT` to run multiple local demos with different authentication methods.
 
-| Language | Source | Dependencies and startup |
-|----------|--------|--------------------------|
-| Rust | [demo_server.rs](https://github.com/najiejune/deepNotifier/blob/main/crates/dn-core/examples/demo_server.rs) | From the repository root: `cargo run -p dn-core --example demo_server` |
-| Go | [main.go](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.go) | Go 1.22+; `go get github.com/gorilla/websocket github.com/google/uuid`, then `go run main.go` |
-| Node.js | [server.js](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/server.js) | Node.js 18+; `npm install ws`, then `node server.js` |
-| Python | [server.py](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/server.py) | Python 3.10+; `python -m pip install aiohttp`, then `python server.py` |
-| Java | [Main.java](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/Main.java) | Java 17+; use as the main class in a Spring Boot project with `spring-boot-starter-web` and `spring-boot-starter-websocket` |
-| C# | [Program.cs](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/Program.cs) | .NET 8+; run `dotnet new web`, replace `Program.cs`, then run `dotnet run` |
-| C++ | [main.cpp](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.cpp) | C++17, Crow and Boost; compile `main.cpp` in a Crow project |
-| C | [main.c](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.c) | Mongoose; compile with `mongoose.c/.h`, for example `cc main.c mongoose.c -o server` |
-
-On desktop, **Remote WebSocket Subscription → Server Implementation Examples** also lets you switch languages and copy the complete source.
+On desktop, open **Settings → Subscriptions → Remote WebSocket Subscription → Server Implementation Examples** to switch languages and copy the complete source (this entry is not available on mobile).
 
 > **Demo limitations**: examples listen on `0.0.0.0:3930` by default, accept any non-empty token/basic credentials and WebSocket token, use a fixed device ID, and broadcast to every connection. The Rust demo also provides in-memory catch-up, capability negotiation, interaction feedback and expiry; other language demos retain the basic push flow. None implements real user verification, device/event persistence, FCM/APNs or TLS. Do not expose them unchanged to the public internet. `/push` is only a test entry point; production delivery should be called internally by your authenticated business service.
 
@@ -614,7 +757,7 @@ Using Rust as an example, run this from the repository root on your computer:
 DEMO_PORT=3931 cargo run -p dn-core --example demo_server
 ```
 
-Alternatively, start another language using the table above. The demos do not implement TLS, so use Nginx to expose the local port `3931` as HTTPS/WSS on port `3930`:
+Alternatively, start another language; see the **Server Implementation Examples** entry above for the source. The demos do not implement TLS, so use Nginx to expose the local port `3931` as HTTPS/WSS on port `3930`:
 
 ```nginx
 server {

@@ -537,7 +537,10 @@ fn remote_event(id: &str) -> NotificationEvent {
         id: id.into(),
         source: NotificationSource::Custom,
         event_type: "test".into(),
+        notification_type: None,
         title: format!("Remote {id}"),
+        tag: None,
+        description: None,
         body: "Body".into(),
         severity: Severity::Info,
         timestamp: Local::now(),
@@ -547,6 +550,7 @@ fn remote_event(id: &str) -> NotificationEvent {
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     }
 }
 

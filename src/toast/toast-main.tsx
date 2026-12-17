@@ -20,7 +20,10 @@ interface ToastAction {
 
 interface ToastItemView {
   id: number;
+  type?: string;
   title: string;
+  tag?: string;
+  description?: string;
   body: string;
   severity: Severity;
   action: ToastAction | null;
@@ -167,7 +170,7 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
               textOverflow: "ellipsis",
             }}
           >
-            {toast.title}
+            {toast.title || toast.tag || toast.type || "Notification"}
           </span>
           <button
             onClick={(event) => {
@@ -206,7 +209,7 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
             wordBreak: "break-word",
           }}
         >
-          {error || toast.body}
+          {error || toast.description || toast.body}
         </div>
         {action && (
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 5 }}>

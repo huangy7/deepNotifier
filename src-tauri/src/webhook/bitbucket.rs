@@ -188,7 +188,10 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         id: Uuid::new_v4().to_string(),
         source: NotificationSource::Bitbucket,
         event_type: format!("bitbucket.{}", event_key.replace(':', ".")),
+        notification_type: None,
         title,
+        tag: None,
+        description: None,
         body,
         severity,
         timestamp: Local::now(),
@@ -198,5 +201,6 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     })
 }

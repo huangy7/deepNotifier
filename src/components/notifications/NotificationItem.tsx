@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { memo, useEffect } from "react";
 import {
   Github,
   Gitlab,
@@ -10,12 +10,16 @@ import {
   AlertTriangle,
   Info,
   AlertCircle,
+  Bell,
+  ExternalLink,
+  Tag,
   X,
 } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
 import { usePlatform } from "@/hooks/usePlatform";
+import { notificationFieldStyle } from "@/lib/notificationStyle";
 import type { NotificationEvent, NotificationSource } from "@/types";
 
 function getSourceLabel(source: NotificationSource) {
@@ -114,7 +118,7 @@ function formatTimestamp(ts: string) {
   return date.toLocaleDateString();
 }
 
-export function NotificationItem({
+export const NotificationItem = memo(function NotificationItem({
   event,
   isNew,
   onOpen,
@@ -128,7 +132,7 @@ export function NotificationItem({
   return (
     <div
       className={cn(
-        "bg-white border border-border-subtle border-l-2 rounded-sm px-3 py-2.5 transition-all duration-300 group shadow-sm",
+        "notification-item bg-white border border-border-subtle border-l-2 rounded-sm px-3 py-2.5 transition-all duration-300 group shadow-sm",
         s.border,
         s.bg,
         isNew && "animate-slide-up",
@@ -151,13 +155,13 @@ export function NotificationItem({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-medium text-text truncate">
-              {event.title}
+              {event.title || event.tag || event.type || getSourceLabel(event.source)}
             </span>
             <SeverityBadge severity={event.severity} />
             <PopupStateBadge event={event} />
           </div>
           <p className="text-xs text-text-secondary mt-0.5 line-clamp-2">
-            {event.body}
+            {event.body || event.description}
           </p>
           <div className="flex items-center gap-2 mt-1.5">
             <span className="text-[10px] font-mono text-text-muted">
@@ -182,7 +186,7 @@ export function NotificationItem({
       </div>
     </div>
   );
-}
+});
 
 export function NotificationDetailDialog({
   event,
@@ -194,6 +198,14 @@ export function NotificationDetailDialog({
   isMobile?: boolean;
 }) {
   const t = useI18n();
+  const title = event.title.trim() || event.tag?.trim() || event.type?.trim() || t.notification.untitled;
+  const description = event.description?.trim();
+  const body = event.body.trim();
+  const priority = {
+    Info: { label: t.notification.priorityLow, className: "bg-slate-100 text-slate-600" },
+    Warning: { label: t.notification.priorityMedium, className: "bg-amber-50 text-amber-700" },
+    Critical: { label: t.notification.priorityHigh, className: "bg-red-dim text-red" },
+  }[event.severity];
 
   useEffect(() => {
     const handleKeyDown = (keyboardEvent: KeyboardEvent) => {
@@ -207,65 +219,121 @@ export function NotificationDetailDialog({
     <section
       role="dialog"
       aria-modal="true"
-      aria-label={event.title}
+      aria-label={title}
       className={cn(
-        "relative flex max-h-[85dvh] w-full flex-col bg-white p-5",
+        "relative flex max-h-[85dvh] w-full flex-col overflow-hidden bg-white",
         isMobile
-          ? "rounded-t-xl px-4 pb-6 pt-3"
-          : "max-w-[560px] rounded-lg border border-border-subtle",
+          ? "rounded-t-2xl"
+          : "max-w-[720px] rounded-xl border border-border-subtle shadow-xl",
       )}
-      style={isMobile ? { paddingBottom: "calc(1.25rem + env(safe-area-inset-bottom))" } : undefined}
+      style={isMobile ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
     >
-      {isMobile && <div className="mx-auto mb-3 h-1 w-10 shrink-0 rounded-full bg-border-default" />}
-      <header className="shrink-0">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <SeverityBadge severity={event.severity} />
-            <h2 className="mt-2 break-words text-lg font-semibold leading-7 text-text">
-              {event.title}
-            </h2>
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
+        {isMobile && <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-default" />}
+        <header>
+          <div className="flex items-center gap-3">
+            <div data-tauri-drag-region="deep" className="flex min-w-0 flex-1 cursor-move items-center gap-3">
+              <span
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-dim text-accent"
+                style={notificationFieldStyle(event.styles?.type)}
+              >
+                <Bell size={21} />
+              </span>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-xl font-semibold tracking-tight text-text">
+                  {t.notification.detailsTitle}
+                </h2>
+                <p className="mt-0.5 text-sm text-text-muted">Notification Details</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={t.mobile.close}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-muted outline-none transition-colors hover:bg-bg-layer hover:text-text focus-visible:ring-2 focus-visible:ring-accent"
+            >
+              <X size={19} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={t.mobile.close}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-muted outline-none hover:bg-bg-layer focus-visible:ring-2 focus-visible:ring-accent active:bg-bg-layer"
-          >
-            <X size={18} />
-          </button>
-        </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-muted">
-          <span>{getSourceLabel(event.source)}</span>
-          <time>{new Date(event.timestamp).toLocaleString()}</time>
-        </div>
-      </header>
 
-      <div className="mt-4 min-h-0 flex-1 overflow-y-auto border-t border-border-subtle pt-4">
-        <p className="select-text whitespace-pre-wrap break-words text-sm leading-7 text-text-secondary">
-          {event.body || t.mobile.noBody}
-        </p>
+          <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
+            {event.tag?.trim() && (
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700"
+                style={notificationFieldStyle(event.styles?.tag)}
+              >
+                <Tag size={12} />
+                {event.tag.trim()}
+              </span>
+            )}
+            <h3
+              className={cn(
+                "min-w-0 break-words text-xl font-semibold leading-7 tracking-tight text-text",
+                event.styles?.title?.background_color && "rounded-md px-2 py-1",
+              )}
+              style={notificationFieldStyle(event.styles?.title)}
+            >
+              {title}
+            </h3>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-border-subtle pb-4 text-xs text-text-muted">
+            <span className="rounded-full bg-bg-layer px-2.5 py-1">
+              {t.notification.source}: {getSourceLabel(event.source)}
+            </span>
+            <span className={cn("rounded-full px-2.5 py-1", priority.className)}>
+              {t.notification.priority}: {priority.label}
+            </span>
+            {event.type?.trim() && (
+              <span
+                className="rounded-full bg-cyan-dim px-2.5 py-1 text-cyan"
+                style={notificationFieldStyle(event.styles?.type)}
+              >
+                {event.type.trim()}
+              </span>
+            )}
+            <time className="px-1 py-1">
+              {t.notification.time}: {new Date(event.timestamp).toLocaleString()}
+            </time>
+          </div>
+        </header>
+
+        {description && (
+          <p
+            className={cn(
+              "mt-5 select-text whitespace-pre-wrap break-words text-[15px] leading-7 text-text",
+              event.styles?.description?.background_color && "rounded-lg px-3 py-2",
+            )}
+            style={notificationFieldStyle(event.styles?.description)}
+          >
+            {description}
+          </p>
+        )}
+        {(body || !description) && (
+          <div
+            className="mt-4 select-text whitespace-pre-wrap break-words rounded-lg border border-border-subtle bg-[#f8fafc] px-4 py-3.5 text-sm leading-7 text-text-secondary"
+            style={notificationFieldStyle(event.styles?.body)}
+          >
+            {body || t.mobile.noBody}
+          </div>
+        )}
       </div>
 
-      <footer className="mt-5 flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle pt-4">
+      <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-border-subtle bg-white px-5 py-4 sm:px-6">
+        <Button type="button" variant="secondary" onClick={onClose} className="h-10 min-w-20 px-4">
+          {t.mobile.close}
+        </Button>
         {event.url && (
           <a
             href={event.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex h-8 items-center justify-center gap-2 rounded-sm bg-accent px-4 text-sm font-medium text-white shadow-sm hover:bg-[#0065ff]"
+            className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-accent px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#0065ff]"
           >
-            {t.mobile.openLink}
-            <ArrowUpRight size={15} />
+            <ExternalLink size={15} />
+            {t.notification.proceed}
           </a>
         )}
-        <Button
-          type="button"
-          variant={event.url ? "secondary" : "primary"}
-          onClick={onClose}
-          className="min-w-20"
-        >
-          {t.mobile.close}
-        </Button>
       </footer>
     </section>
   );

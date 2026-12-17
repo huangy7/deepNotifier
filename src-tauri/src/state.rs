@@ -30,6 +30,41 @@ pub struct CliSessionContext {
     pub title: Option<String>,
     pub last_prompt: Option<String>,
     pub cwd: Option<String>,
+    pub turn_prompts: std::collections::VecDeque<(String, String)>,
+}
+
+impl CliSessionContext {
+    const MAX_TURN_PROMPTS: usize = 32;
+
+    pub fn cache_turn_prompt(&mut self, turn_id: String, prompt: String) {
+        if let Some((_, cached)) = self
+            .turn_prompts
+            .iter_mut()
+            .find(|(cached_id, _)| cached_id == &turn_id)
+        {
+            *cached = prompt;
+            return;
+        }
+        self.turn_prompts.push_back((turn_id, prompt));
+        if self.turn_prompts.len() > Self::MAX_TURN_PROMPTS {
+            self.turn_prompts.pop_front();
+        }
+    }
+
+    pub fn prompt_for_turn(&self, turn_id: &str) -> Option<&str> {
+        self.turn_prompts
+            .iter()
+            .find(|(cached_id, _)| cached_id == turn_id)
+            .map(|(_, prompt)| prompt.as_str())
+    }
+
+    pub fn take_prompt_for_turn(&mut self, turn_id: &str) -> Option<String> {
+        let index = self
+            .turn_prompts
+            .iter()
+            .position(|(cached_id, _)| cached_id == turn_id)?;
+        self.turn_prompts.remove(index).map(|(_, prompt)| prompt)
+    }
 }
 
 pub type CliSessionContexts = Arc<RwLock<std::collections::HashMap<String, CliSessionContext>>>;

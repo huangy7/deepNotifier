@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { BookOpen, ChevronRight, FileCode2, WifiOff } from "lucide-react";
+import { BookOpen, ChevronRight, FileCode2 } from "lucide-react";
 import appIconUrl from "../../../src-tauri/icons/128x128.png";
 import { useI18n } from "@/i18n";
 import { api } from "@/lib/tauri";
@@ -83,10 +83,6 @@ export function HelpAbout() {
           <span className="min-w-0 flex-1">
             <span className="block text-sm font-semibold text-text">{title}</span>
             <span className="mt-1 block text-xs leading-5 text-text-muted">{description}</span>
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] text-emerald-700 max-sm:hidden">
-            <WifiOff size={11} />
-            {t.settings.help.offline}
           </span>
           <ChevronRight size={16} className="shrink-0 text-text-muted" />
         </button>

@@ -182,6 +182,8 @@ Clients deduplicate by `event.id`. Servers should persist events before delivery
 
 ## 5. Notifications and feedback
 
+The `type`, `title`, `tag`, `description`, `body`, and `url` display fields are all optional. See [Notification Display Fields](user-guide.md#notification-display-fields) in the user guide.
+
 The server sends a notification over the device-bound WSS connection:
 
 ```json
@@ -192,7 +194,10 @@ The server sends a notification over the device-bound WSS connection:
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "source": "GitHub",
     "event_type": "pull_request.opened",
+    "type": "pull_request",
     "title": "PR #42 opened",
+    "tag": "GitHub",
+    "description": "A new pull request is ready for review.",
     "body": "feat: add mobile support",
     "severity": "Info",
     "timestamp": "2026-12-10T12:00:00+08:00",

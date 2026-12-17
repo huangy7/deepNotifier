@@ -19,7 +19,7 @@
 }
 ```
 
-执行 `build-release.bat deploy.local`。`endpoints` 和 `pubkey` 由 Tauri 在构建时写入客户端；更新私钥只保存在签名环境。
+Windows 执行 `build-release.bat deploy.local`，macOS / Linux 执行 `./build-release.sh deploy.local`。`endpoints` 和 `pubkey` 由 Tauri 在构建时写入客户端；更新私钥只保存在签名环境。
 
 ## 检查更新
 
@@ -94,6 +94,8 @@ npx tauri signer generate -w updater-private.key --ci
 
 私钥不得上传到 Git 或更新下载目录。公钥写入 `deploy.local/updater.json`。
 
+本地构建时，可将私钥保存为 `deploy.local/updater-private.key`。`build-release.bat deploy.local`（macOS / Linux 为 `./build-release.sh deploy.local`）会自动找到该文件，并通过 Tauri 更新签名环境变量交给 CLI。外部已经设置 `TAURI_SIGNING_PRIVATE_KEY` 或 `TAURI_SIGNING_PRIVATE_KEY_PATH` 时，优先使用外部配置；私钥密码通过 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 提供。该密钥文件不会写入客户端更新配置。
+
 构建安装包后签名：
 
 ```bash
@@ -103,4 +105,4 @@ npx tauri signer sign deepNotifier_0.2.0_x64-setup.exe \
 
 发布时需要同时提供安装包和生成的 `.sig`。更换私钥后，旧客户端无法验证新签名，必须谨慎管理密钥。
 
-生产环境使用 HTTPS。当前 Tauri Updater 的 Release 构建会拒绝 HTTP 更新地址；不要用 `dangerousInsecureTransportProtocol` 规避生产环境的 HTTPS。HTTPS 保护传输，Tauri 签名验证安装包真实性，两者不能互相替代。
+生产环境使用 HTTPS。Tauri Updater 的 Release 构建默认拒绝 HTTP 更新地址；可信内网或测试环境确需 HTTP 时，可在构建期 `updater.json` 中显式设置 `"dangerousInsecureTransportProtocol": true`。HTTP 不提供传输加密，不建议用于生产环境。HTTPS 保护传输，Tauri 签名验证安装包真实性，两者不能互相替代；使用 HTTP 时仍必须验证安装包签名。

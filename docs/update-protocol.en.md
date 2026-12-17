@@ -19,7 +19,7 @@ Create the Git-ignored `deploy.local/updater.json`:
 }
 ```
 
-Run `build-release.bat deploy.local`. The endpoints and public key are embedded at build time. Keep the updater private key only in the signing environment.
+Run `build-release.bat deploy.local` on Windows or `./build-release.sh deploy.local` on macOS / Linux. The endpoints and public key are embedded at build time. Keep the updater private key only in the signing environment.
 
 ## Check for an update
 
@@ -94,6 +94,8 @@ npx tauri signer generate -w updater-private.key --ci
 
 Never commit the private key or place it in the download directory. Put the public key in `deploy.local/updater.json`.
 
+For local builds, save the private key as `deploy.local/updater-private.key`. `build-release.bat deploy.local` on Windows and `./build-release.sh deploy.local` on macOS / Linux discover this file and pass its path through Tauri's updater signing environment variables. External `TAURI_SIGNING_PRIVATE_KEY` or `TAURI_SIGNING_PRIVATE_KEY_PATH` configuration takes precedence. Provide the key password through `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. The key file is not written into the client updater configuration.
+
 Sign the installer:
 
 ```bash
@@ -103,4 +105,4 @@ npx tauri signer sign deepNotifier_0.2.0_x64-setup.exe \
 
 Publish both the installer and its generated `.sig`. If the private key changes, old clients cannot verify packages signed by the new key.
 
-Use HTTPS in production. Current Tauri Updater release builds reject HTTP update endpoints. Do not use `dangerousInsecureTransportProtocol` to bypass HTTPS in production. HTTPS protects transport; the Tauri signature verifies installer authenticity. Neither replaces the other.
+Use HTTPS in production. Tauri Updater release builds reject HTTP update endpoints by default. For HTTP on a trusted LAN or in a test environment, explicitly set `"dangerousInsecureTransportProtocol": true` in the build-time `updater.json`. HTTP does not encrypt transport and is not recommended for production. HTTPS protects transport; the Tauri signature verifies installer authenticity. Neither replaces the other, and installer signature verification remains mandatory when HTTP is used.

@@ -52,7 +52,10 @@ pub fn parse_response(endpoint: &PollEndpoint, status: u16, body: &str) -> PollR
                 endpoint_name: endpoint.name.clone(),
             },
             event_type: "poll.response".into(),
+            notification_type: None,
             title: format!("Poll: {}", endpoint.name),
+            tag: None,
+            description: None,
             body: format!("Status: {} | Hash: {:016x}", status, content_hash),
             severity: Severity::Info,
             timestamp: chrono::Local::now(),
@@ -62,6 +65,7 @@ pub fn parse_response(endpoint: &PollEndpoint, status: u16, body: &str) -> PollR
             todo: None,
             expires_at: None,
             device_state: None,
+            styles: None,
         }],
         content_hash,
     }

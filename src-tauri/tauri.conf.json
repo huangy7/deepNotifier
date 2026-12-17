@@ -1,13 +1,19 @@
 {
   "$schema": "https://raw.githubusercontent.com/najiejune/deepNotifier/main/gen/schemas/desktop-schema.json",
   "productName": "deepNotifier",
-  "version": "0.1.0",
+  "version": "0.2.2",
   "identifier": "com.deepnotifier.app",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
     "beforeBuildCommand": "npm run build",
     "frontendDist": "../dist"
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [],
+      "pubkey": ""
+    }
   },
   "app": {
     "windows": [
@@ -21,7 +27,8 @@
         "center": true,
         "decorations": false,
         "transparent": false,
-        "resizable": true
+        "resizable": true,
+        "shadow": true
       },
       {
         "label": "marquee",
@@ -49,7 +56,9 @@
       "../docs/user-guide.zh-CN.md": "docs/user-guide.zh-CN.md",
       "../docs/user-guide.md": "docs/user-guide.md",
       "../docs/protocol-v1.md": "docs/protocol-v1.md",
-      "../docs/protocol-v1.en.md": "docs/protocol-v1.en.md"
+      "../docs/protocol-v1.en.md": "docs/protocol-v1.en.md",
+      "../src/assets/fonts/DM-Sans-OFL.txt": "licenses/DM-Sans-OFL.txt",
+      "../src/assets/fonts/JetBrains-Mono-OFL.txt": "licenses/JetBrains-Mono-OFL.txt"
     },
     "windows": {
       "nsis": {

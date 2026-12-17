@@ -82,7 +82,10 @@ async fn push(
             .get("event_type")
             .cloned()
             .unwrap_or_else(|| "demo".into()),
+        notification_type: input.get("type").cloned(),
         title: input.get("title").cloned().unwrap_or_default(),
+        tag: input.get("tag").cloned(),
+        description: input.get("description").cloned(),
         body: input.get("body").cloned().unwrap_or_default(),
         severity: match input.get("severity").map(String::as_str) {
             Some("Warning") => Severity::Warning,
@@ -104,6 +107,9 @@ async fn push(
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
             .map(|value| value.with_timezone(&Local)),
         device_state: None,
+        styles: input
+            .get("styles")
+            .and_then(|value| serde_json::from_str(value).ok()),
     };
     state.events.lock().await.push(event.clone());
     let message = ServerMessage::Notification {

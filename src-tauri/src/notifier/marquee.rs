@@ -170,6 +170,16 @@ fn broadcast(app_handle: &tauri::AppHandle, snapshot: &MarqueeSnapshot) {
     }
 }
 
+pub fn restore(app_handle: &tauri::AppHandle) {
+    let snapshot = LAST_STATE
+        .get()
+        .and_then(|lock| lock.read().ok())
+        .and_then(|state| state.clone());
+    if let Some(snapshot) = snapshot {
+        broadcast(app_handle, &snapshot);
+    }
+}
+
 /// Enqueue a notification for display.
 ///
 /// - Critical preempts track 0 immediately: a displaced non-critical item goes

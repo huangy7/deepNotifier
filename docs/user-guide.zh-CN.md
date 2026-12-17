@@ -62,7 +62,7 @@ Windows 图形界面卸载时会询问是否同时移除 Agent Hook：选择「�
 - **勿扰模式**：快速开启或关闭勿扰
 - **搜索**：按标题或内容搜索
 - **筛选**：按级别、来源或日期范围筛选
-- **清空全部**：删除所有通知记录
+- **清理通知**：清除 7 天、30 天、90 天或自定义天数之前的通知，也可清空全部；确认前会显示实际清理时间边界，完成后显示删除条数
 - **弹窗状态**：当时实际弹出桌面弹窗的通知，初始会显示「弹窗未点击」；通过桌面弹窗或通知中心打开详情后，实时更新为「已查看」并发送 `opened` 回执。「已查看」仅表示主动打开过通知，不代表已阅读正文
 
 ---
@@ -161,7 +161,7 @@ curl -X POST http://localhost:3927/webhook/custom \
 2. Agent 内事件触发时，hook 将其 POST 到 `http://localhost:<端口>/hook/cli`
 3. deepNotifier 收到后按你配置的提醒方式发出通知
 
-通知标题始终包含 Agent 名称，并可通过「项目名」「最近提示词」两个开关选择附加内容；尚未采集到提示词时不显示提示词部分。多行提示词会压缩为单行并截断过长内容，采集提示词本身不会触发通知。升级到此功能后，需要重新安装对应 Agent 的 Hook 并重启该 Agent。
+通知标题始终包含 Agent 名称，并可通过「项目名」「最近提示词」两个开关选择附加内容；尚未采集到提示词时不显示提示词部分。多行提示词会压缩为单行并截断过长内容，采集提示词本身不会触发通知。Kimi Code 按轮次 ID 关联提问与完成事件，多条提问排队时，完成通知显示本轮对应的提示词。升级到此功能后，需要重新安装对应 Agent 的 Hook 并重启该 Agent。
 
 #### 配置步骤
 
@@ -186,9 +186,9 @@ deepNotifier 通过 PATH 中的命令及对应配置目录识别支持的 CLI，
 
 #### 事件通知
 
-在 **设置 → Agent Hook → Agent 提醒** 中，三个结构一致的事件卡片分别对应 **任务完成（Stop）**、**需要关注（Notification）** 和 **审批超时**，均可单独开关 **弹窗通知 / 声音 / 滚动字幕**。只有 **设置 → 通知提醒** 中对应的全局开关和此处的事件开关同时开启时才会实际提醒；全局已关闭的渠道会直接标注，顶部也可跳转到全局设置。这些规则统一应用于所有已接入的 Agent，但 Notification 只会在 Agent 实际产生该事件时触发（Antigravity 和 DeepSeek 当前不产生此事件）。
+在 **设置 → Agent Hook → Agent 提醒** 中，统一的事件矩阵按行展示 **任务完成（Stop）**、**需要关注（Notification）** 和 **审批超时**，按列提供 **弹窗通知 / 声音 / 滚动字幕** 开关。只有 **设置 → 通知提醒** 中对应的全局开关和此处的事件开关同时开启时才会实际提醒；全局已关闭的渠道会在列标题标注，点击可跳转到全局设置。这些规则统一应用于所有已接入的 Agent，但 Notification 只会在 Agent 实际产生该事件时触发（Antigravity 和 DeepSeek 当前不产生此事件）。
 
-审批超时直接在卡片标题栏启用，展开后可设置 5–3600 秒的等待时长和提醒方式。提示音选择与试听放在独立行，避免开关切换时布局跳动。每张事件卡片都提供 **测试提醒**，测试会走真实通知分发链路并写入通知历史。弹窗时长、提示音音量、TTS 和字幕外观仍在「通知提醒」中统一配置：
+审批超时直接在对应行启用，可在行内设置 5–3600 秒的等待时长和提醒方式。每行末尾提供提示音设置和 **测试提醒**；提示音选择与试听在弹窗中完成，测试会走真实通知分发链路并写入通知历史。窄屏使用折叠卡片展示相同配置。弹窗时长、提示音音量、TTS 和字幕外观仍在「通知提醒」中统一配置：
 
 | 事件 | 触发时机 |
 |------|----------|
@@ -407,6 +407,160 @@ Webhook 和轮询支持以下单条格式：
 
 ---
 
+## 通知展示字段协议
+
+本节定义通知源向 deepNotifier 提交通知时使用的展示字段（v1）。自定义 Webhook、WSS 通知和移动端推送共用这些字段。
+
+### 1. 基本原则
+
+- 数据格式为 JSON。
+- `type`、`title`、`tag`、`description`、`body`、`url` **全部为可选字段**，可以省略或设为 `null`；空字符串按未提供处理。
+- 客户端不得因缺少其中任何字段而拒绝通知。
+- 字段名称使用小写蛇形命名；本版六个字段均为单个单词。
+- 未识别字段不影响通知接收。自定义 Webhook 的原始 JSON 会继续保存在 `raw_payload` 中。
+
+### 2. 字段定义
+
+| 字段 | JSON 类型 | 必须 | 含义与展示行为 |
+|------|-----------|------|----------------|
+| `type` | string | 否 | 通知类型，例如 `agent_hook`、`deployment`、`security_alert`。作为类型标签展示，不参与内部事件路由 |
+| `title` | string | 否 | 通知标题。缺少时依次使用 `tag`、`type` 或本地化“通知”作为标题 |
+| `tag` | string | 否 | 通知标签，例如 `Agent Hook`、`生产环境`。在标题旁显示为标签徽章 |
+| `description` | string | 否 | 通知说明，适合一两句摘要。显示在正文上方 |
+| `body` | string | 否 | 通知正文，支持多行文本；换行使用 `\n`。客户端保留换行并允许选择文本 |
+| `url` | string | 否 | 通知跳转链接。提供时显示“前往处理 / Proceed”按钮；省略时不显示按钮 |
+
+`url` 建议使用绝对 `https://` 地址。通知源应只提交可信链接，并避免在链接中放置密码、Token 等敏感信息。
+
+#### 2.1 字段展示颜色
+
+可选的 `styles` 对象允许通知源分别设置 `type`、`title`、`tag`、`description`、`body` 五个字段的字体颜色和控件背景颜色：
+
+```json
+{
+  "styles": {
+    "type": { "color": "#00695C", "background_color": "#E0F2F1" },
+    "title": { "color": "#172B4D", "background_color": "#F5F7FA" },
+    "tag": { "color": "#6B21A8", "background_color": "#F3E8FF" },
+    "description": { "color": "#334155", "background_color": "#F8FAFC" },
+    "body": { "color": "#42526E", "background_color": "#F4F5F7" }
+  }
+}
+```
+
+每个字段样式都包含两个可选属性：
+
+| 属性 | JSON 类型 | 含义 |
+|------|-----------|------|
+| `color` | string | 字段字体颜色 |
+| `background_color` | string | 字段控件背景颜色 |
+
+- 颜色值使用 CSS 颜色格式，例如 `#RGB`、`#RRGGBB`、`#RRGGBBAA`、`rgb()`、`hsl()` 或标准颜色名。
+- `styles`、字段样式以及两个颜色属性都可以独立省略；未设置的颜色继续继承客户端主题。
+- 样式只作用于对应字段，不会影响其他字段或应用全局主题；`type` 样式同时应用于类型徽章和详情左上角铃铛图标。
+- `url` 不支持颜色配置。客户端始终使用内置主题绘制跳转按钮，并在解析时忽略、丢弃 `styles.url`，包括旧通知中的该配置。
+- 通知源负责保证自定义前景色与背景色具有足够对比度。无效 CSS 颜色可能由客户端忽略。
+
+#### 2.2 Agent Hook 默认配色
+
+通过 `/hook/cli` 接入的 Agent Hook 会自动获得 `type: "agent_hook"`、`tag: "Agent Hook"` 及以下默认配色，已有 Hook 无需修改或重新安装：
+
+| 字段 | 默认字体颜色 | 默认背景颜色 |
+|------|--------------|--------------|
+| `type` | `#6D28D9` | `#F3E8FF` |
+| `tag` | `#6D28D9` | `#F3E8FF` |
+| `title` | `#312E81` | 继承主题 |
+| `description` | `#475569` | 继承主题 |
+| `body` | `#334155` | `#F8FAFC` |
+
+默认值逐字段、逐颜色属性合并。Agent 显式提供的 `type`、`tag` 或任何颜色属性均优先；未提供的部分才使用上表默认值。
+
+### 3. 完整示例
+
+```json
+{
+  "type": "agent_hook",
+  "title": "Agent Hook 自动化任务触发与状态流转",
+  "tag": "Agent Hook",
+  "description": "外部 Agent Hook 规则已成功触发，执行自动化任务分析与节点状态流转。",
+  "body": "任务执行详情：\n- 触发源：外部 Agent Hook 触发器（#HK-0824）\n- 状态流转：任务触发 → 节点分析 → 状态更新 → 完成反馈\n- 结果状态：已完成（Success）\n\n执行日志：\n[10:42:00] 接收到外部 Agent Hook 回调信号\n[10:42:05] 开始自动化任务分析与节点匹配\n[10:42:12] 更新节点状态为 Success，任务流转完成",
+  "url": "https://example.com/tasks/HK-0824"
+}
+```
+
+只提供部分字段也是合法通知：
+
+```json
+{
+  "title": "部署完成",
+  "url": "https://example.com/deployments/42"
+}
+```
+
+空对象同样符合展示字段协议：
+
+```json
+{}
+```
+
+### 4. 自定义 Webhook 接入
+
+启用自定义 Webhook 后，向以下地址发送 `POST` 请求：
+
+```text
+http://127.0.0.1:<port>/webhook/custom
+Content-Type: application/json
+```
+
+示例：
+
+```bash
+curl -X POST http://127.0.0.1:3927/webhook/custom \
+  -H "Content-Type: application/json" \
+  -d '{
+    "type": "agent_hook",
+    "title": "自动化任务完成",
+    "tag": "Agent Hook",
+    "description": "所有执行节点已同步更新。",
+    "body": "结果状态：Success",
+    "url": "https://example.com/tasks/HK-0824"
+  }'
+```
+
+为兼容现有配置，客户端仍支持 `custom_title_path` 和 `custom_body_path` 指定的嵌套路径。新通知源建议直接使用本文定义的顶层字段。
+
+兼容别名：
+
+- `notification_type` 可作为 `type` 的输入别名。
+- `link` 可作为 `url` 的输入别名。
+
+新实现应使用标准字段 `type` 和 `url`，不要依赖别名。
+
+### 5. WSS 与系统推送
+
+WSS 的 `notification.event` 使用同一组字段，外层消息格式继续遵循 [客户端—服务端协议 v1](protocol-v1.md)。系统推送中的 `event` 仍是完整 `NotificationEvent` JSON 字符串。
+
+`type` 与现有的 `event_type` 含义不同：
+
+- `type`：可选的展示分类，由通知源自由定义。
+- `event_type`：内部事件路由和自动化行为标识，例如 `stop`、`todo`、`github.push`。
+
+不要用 `type` 替代 `event_type` 的 Hook 或待办路由能力。
+
+### 6. 元数据与降级展示
+
+以下来源元数据继续用于界面和调度，但不属于本文的六个展示字段：
+
+- `source`：显示通知来源。
+- `severity`：`Info`、`Warning`、`Critical` 分别对应低、中、高优先级样式。
+- `timestamp`：显示通知时间。
+- `id`：WSS、补拉和推送去重。
+- `expires_at`、`device_state`：控制提醒和回执行为。
+
+客户端按字段是否存在进行降级展示，不显示无意义的空标签或空链接按钮。旧通知没有新增字段时会自动按缺省值处理，无需迁移历史数据。
+
+---
+
 ## 移动端（Android / iOS）
 
 deepNotifier 提供 Android / iOS 客户端，定位为「随身接收器」，让你离开电脑也能第一时间收到告警。
@@ -591,18 +745,7 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 
 仓库提供 **Rust、Go、Node.js、Python、Java、C#、C++、C** 八种版本。它们都包含认证方式下发、Token/账密入口、设备注册、WebSocket 连接和 `/push` 广播。默认使用 Token 认证；设置环境变量 `DEMO_AUTH_METHOD=basic` 后改为账密认证。Rust Demo 默认监听 `3930`，可通过 `DEMO_PORT` 修改端口，便于同时启动两个使用不同认证方式的本地服务端。
 
-| 语言 | 源码 | 依赖与启动方式 |
-|------|------|----------------|
-| Rust | [demo_server.rs](https://github.com/najiejune/deepNotifier/blob/main/crates/dn-core/examples/demo_server.rs) | 仓库根目录执行 `cargo run -p dn-core --example demo_server` |
-| Go | [main.go](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.go) | Go 1.22+；`go get github.com/gorilla/websocket github.com/google/uuid`，然后 `go run main.go` |
-| Node.js | [server.js](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/server.js) | Node.js 18+；`npm install ws`，然后 `node server.js` |
-| Python | [server.py](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/server.py) | Python 3.10+；`python -m pip install aiohttp`，然后 `python server.py` |
-| Java | [Main.java](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/Main.java) | Java 17+；放入包含 `spring-boot-starter-web`、`spring-boot-starter-websocket` 的 Spring Boot 项目并运行主类 |
-| C# | [Program.cs](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/Program.cs) | .NET 8+；执行 `dotnet new web` 后替换 `Program.cs`，再执行 `dotnet run` |
-| C++ | [main.cpp](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.cpp) | C++17、Crow、Boost；在 Crow 工程中编译 `main.cpp` |
-| C | [main.c](https://github.com/najiejune/deepNotifier/blob/main/docs/examples/remote-server/main.c) | Mongoose；将 `main.c` 与 `mongoose.c/.h` 一起编译，例如 `cc main.c mongoose.c -o server` |
-
-桌面端的 **远程 WebSocket 订阅 → 服务端实现示例** 也可以直接切换语言并复制完整代码。
+桌面端进入 **设置 → 通知订阅 → 远程 WebSocket 订阅 → 服务端实现示例**，即可切换语言查看并复制完整代码（移动端不提供此入口）。
 
 > **Demo 边界**：示例默认监听 `0.0.0.0:3930`，接受任意非空 Token/账密和 WebSocket token，使用固定设备 ID 并向所有连接广播，便于快速联调。Rust Demo 额外提供内存事件补拉、能力协商、交互回执和过期时间；其他语言示例保留基础推送流程。它们都不实现真实用户校验、设备持久化、事件持久化、FCM/APNs 或 TLS，不能原样暴露到公网。`/push` 也只是测试入口，生产环境应由你的业务服务在认证后调用内部投递逻辑。
 
@@ -614,7 +757,7 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 DEMO_PORT=3931 cargo run -p dn-core --example demo_server
 ```
 
-也可按上表启动其他语言版本。Demo 本身不实现 TLS，因此用 Nginx 将本机 `3931` 转发为对外 HTTPS/WSS `3930`：
+也可启动其他语言版本，代码见上述「服务端实现示例」入口。Demo 本身不实现 TLS，因此用 Nginx 将本机 `3931` 转发为对外 HTTPS/WSS `3930`：
 
 ```nginx
 server {

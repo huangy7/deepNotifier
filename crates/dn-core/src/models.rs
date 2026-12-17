@@ -16,6 +16,13 @@ pub const CLIENT_CAPABILITIES: &[&str] = &[
     CAP_EXPIRATION,
 ];
 
+fn deserialize_optional_text<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TodoEvent {
     #[serde(default)]
@@ -37,17 +44,49 @@ pub struct NotificationDeviceState {
     pub popup_shown: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationFieldStyle {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_color: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationDisplayStyles {
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub notification_type: Option<NotificationFieldStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<NotificationFieldStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<NotificationFieldStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<NotificationFieldStyle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub body: Option<NotificationFieldStyle>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationEvent {
     pub id: String,
     pub source: NotificationSource,
     pub event_type: String,
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
+    pub notification_type: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_text")]
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_text")]
     pub body: String,
     pub severity: Severity,
     pub timestamp: DateTime<Local>,
     pub raw_payload: Option<serde_json::Value>,
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub styles: Option<NotificationDisplayStyles>,
     #[serde(default)]
     pub pid: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -92,9 +92,22 @@ impl NotificationHistory {
             .and_then(|event| event.device_state.clone())
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self) -> usize {
+        let deleted = self.events.len();
         self.events.clear();
         self.save();
+        deleted
+    }
+
+    pub fn clear_before(&mut self, cutoff: chrono::DateTime<chrono::Utc>) -> usize {
+        let previous_len = self.events.len();
+        self.events
+            .retain(|event| event.timestamp.with_timezone(&chrono::Utc) >= cutoff);
+        let deleted = previous_len - self.events.len();
+        if deleted > 0 {
+            self.save();
+        }
+        deleted
     }
 
     pub fn len(&self) -> usize {
@@ -111,22 +124,30 @@ mod tests {
     use super::*;
     use crate::notifier::dispatcher::{NotificationSource, Severity};
 
-    fn event(id: &str) -> NotificationEvent {
+    fn event_at(id: &str, timestamp: chrono::DateTime<chrono::Local>) -> NotificationEvent {
         NotificationEvent {
             id: id.into(),
             source: NotificationSource::Custom,
             event_type: "test".into(),
+            notification_type: None,
             title: format!("Notification {id}"),
+            tag: None,
+            description: None,
             body: "Body".into(),
             severity: Severity::Info,
-            timestamp: chrono::Local::now(),
+            timestamp,
             raw_payload: None,
             url: None,
             pid: None,
             todo: None,
             expires_at: None,
             device_state: None,
+            styles: None,
         }
+    }
+
+    fn event(id: &str) -> NotificationEvent {
+        event_at(id, chrono::Local::now())
     }
 
     fn config_dir(test: &str) -> PathBuf {
@@ -151,7 +172,7 @@ mod tests {
         let mut restored = NotificationHistory::load(&dir, 2);
         let ids: Vec<_> = restored.iter().map(|event| event.id.as_str()).collect();
         assert_eq!(ids, ["three", "two"]);
-        restored.clear();
+        assert_eq!(restored.clear(), 2);
         assert!(restored.is_empty());
         drop(restored);
 
@@ -180,6 +201,30 @@ mod tests {
         assert_eq!(state.opened_at, Some(opened_at));
         assert!(state.closed_at.is_none());
         assert!(state.popup_shown);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn clear_before_deletes_only_older_events_and_persists() {
+        let dir = config_dir("clear-before");
+        let cutoff = chrono::Utc::now();
+        let mut history = NotificationHistory::load(&dir, 3);
+        for (id, timestamp) in [
+            ("older", cutoff - chrono::Duration::seconds(1)),
+            ("boundary", cutoff),
+            ("newer", cutoff + chrono::Duration::seconds(1)),
+        ] {
+            history.push(event_at(id, timestamp.with_timezone(&chrono::Local)));
+        }
+
+        assert_eq!(history.clear_before(cutoff), 1);
+        let ids: Vec<_> = history.iter().map(|event| event.id.as_str()).collect();
+        assert_eq!(ids, ["newer", "boundary"]);
+        drop(history);
+
+        let restored = NotificationHistory::load(&dir, 3);
+        let ids: Vec<_> = restored.iter().map(|event| event.id.as_str()).collect();
+        assert_eq!(ids, ["newer", "boundary"]);
         fs::remove_dir_all(dir).ok();
     }
 

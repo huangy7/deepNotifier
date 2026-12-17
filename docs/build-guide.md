@@ -147,9 +147,9 @@ Output path: `src-tauri/target/release/bundle/`
 | macOS | `.dmg` / `.app` |
 | Linux | `.deb` / `.rpm` / `.AppImage` |
 
-### One-Click Build Script (Windows)
+### One-Click Build Scripts
 
-`build-release.bat` in the root directory wraps the full build environment initialization:
+On Windows, `build-release.bat` in the root directory wraps the full build environment initialization:
 
 ```bat
 @echo off
@@ -158,7 +158,11 @@ call "...VsDevCmd.bat" -arch=x64 -host_arch=x64
 npm run tauri build
 ```
 
-Suitable for running directly by double-clicking in a terminal without configured Rust/MSVC environment variables.
+Suitable for running directly by double-clicking in a terminal without configured Rust/MSVC environment variables. On macOS / Linux, use `build-release.sh`:
+
+```bash
+./build-release.sh
+```
 
 ### Embedding Deployment Configuration at Build Time
 
@@ -168,14 +172,21 @@ Use a local `deploy.local` directory. The whole directory is excluded by `.gitig
 deploy.local/
 ├── client.toml           # First-run client defaults
 ├── updater.json          # Optional: build-time updater configuration
-└── updater.example.json  # Local example, not used by builds
+├── updater.example.json  # Local example, not used by builds
+└── updater-private.key   # Optional: updater signing key used only during builds
 ```
 
 Pass the directory to the build script:
 
-```bat
+```bash
+# Windows
 build-release.bat deploy.local
+
+# macOS / Linux
+./build-release.sh deploy.local
 ```
+
+When the deployment directory contains `updater-private.key`, the script passes its path through Tauri's updater signing environment variables so the CLI signs updater artifacts during the build. External `TAURI_SIGNING_PRIVATE_KEY` or `TAURI_SIGNING_PRIVATE_KEY_PATH` configuration takes precedence. Provide the key password through `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
 `client.toml` is a **partial overlay**: omitted fields retain the program defaults. See `src-tauri/resources/default-config.example.toml` for all fields. It applies on first launch (when no `config.toml` exists) and when the user explicitly resets configuration; application upgrades do not overwrite existing settings. Invalid TOML fails the build.
 
@@ -192,6 +203,14 @@ build-release.bat deploy.local
 
 The build script validates this file, generates `target/deployment/tauri-updater.json`, and merges it with Tauri `--config`. Update endpoints and the public key come only from build configuration; they are not exposed in the client's editable `config.toml`. Rename `updater.example.json` to `updater.json` to activate it. See the [update protocol](update-protocol.en.md) for API responses and signing requirements.
 
+Only HTTPS update endpoints are allowed by default. For HTTP on a trusted LAN or in a test environment, explicitly add this to `updater.json`; otherwise the build fails:
+
+```json
+"dangerousInsecureTransportProtocol": true
+```
+
+HTTP exposes update responses and downloads in plaintext and is not recommended for production. The build script does not reject an empty `pubkey`, allowing local startup and API integration tests. However, Tauri still enforces signature verification after downloading an update: an empty public key cannot complete installation, and production releases require a valid public key and signatures.
+
 The legacy standalone TOML argument remains supported:
 
 ```bash
@@ -199,11 +218,10 @@ The legacy standalone TOML argument remains supported:
 build-release.bat E:\path\to\defaults.toml
 
 # macOS / Linux
-export DEEPNOTIFIER_DEFAULT_CONFIG=/path/to/defaults.toml
-npm run tauri build
+./build-release.sh /path/to/defaults.toml
 ```
 
-**Do not put private keys, passwords, or tokens in deployment configuration. Embedded content ships with the binary and is not secret.**
+**Do not put private keys, passwords, or tokens in `client.toml` or `updater.json`; embedded configuration ships with the binary. `updater-private.key` is a separate file: the script passes only its path to Tauri and never writes its contents into the client configuration.**
 
 ### Build Parameters
 

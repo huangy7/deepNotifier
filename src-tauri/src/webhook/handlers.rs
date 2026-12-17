@@ -172,7 +172,10 @@ fn parse_github_event(event_type: &str, payload: &Value) -> NotificationEvent {
         id: uuid::Uuid::new_v4().to_string(),
         source: NotificationSource::GitHub,
         event_type: format!("github.{}", event_type),
+        notification_type: None,
         title,
+        tag: None,
+        description: None,
         body,
         severity,
         timestamp: chrono::Local::now(),
@@ -186,6 +189,7 @@ fn parse_github_event(event_type: &str, payload: &Value) -> NotificationEvent {
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     }
 }
 
@@ -253,7 +257,10 @@ fn parse_gitlab_event(event_type: &str, payload: &Value) -> NotificationEvent {
         id: uuid::Uuid::new_v4().to_string(),
         source: NotificationSource::GitLab,
         event_type: format!("gitlab.{}", event_type.replace(' ', "_").to_lowercase()),
+        notification_type: None,
         title,
+        tag: None,
+        description: None,
         body,
         severity,
         timestamp: chrono::Local::now(),
@@ -267,6 +274,7 @@ fn parse_gitlab_event(event_type: &str, payload: &Value) -> NotificationEvent {
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     }
 }
 
@@ -440,7 +448,10 @@ fn update_context_map(
         context.title = Some(title);
     }
     if let Some(prompt) = hook_prompt(payload) {
-        context.last_prompt = Some(prompt);
+        context.last_prompt = Some(prompt.clone());
+        if let Some(turn_id) = hook_string(payload, "turn_id") {
+            context.cache_turn_prompt(turn_id, prompt);
+        }
     }
     if let Some(cwd) = hook_string(payload, "cwd") {
         context.cwd = Some(cwd);
@@ -602,6 +613,49 @@ fn cli_project_name(payload: &Value, context: Option<&crate::state::CliSessionCo
 }
 
 #[cfg(desktop)]
+fn apply_agent_hook_appearance(payload: &mut Value) {
+    if payload.get("type").is_none() {
+        payload["type"] = Value::String("agent_hook".into());
+    }
+    if payload.get("tag").is_none() {
+        payload["tag"] = Value::String("Agent Hook".into());
+    }
+
+    let mut styles = payload
+        .get("styles")
+        .and_then(|value| value.as_object())
+        .cloned()
+        .unwrap_or_default();
+    for (field, color, background_color) in [
+        ("type", "#6D28D9", Some("#F3E8FF")),
+        ("tag", "#6D28D9", Some("#F3E8FF")),
+        ("title", "#312E81", None),
+        ("description", "#475569", None),
+        ("body", "#334155", Some("#F8FAFC")),
+    ] {
+        let value = styles
+            .entry(field.to_string())
+            .or_insert_with(|| Value::Object(Default::default()));
+        if !value.is_object() {
+            *value = Value::Object(Default::default());
+        }
+        let style = value.as_object_mut().unwrap();
+        if !style.contains_key("color") {
+            style.insert("color".into(), Value::String(color.into()));
+        }
+        if let Some(background_color) = background_color {
+            if !style.contains_key("background_color") {
+                style.insert(
+                    "background_color".into(),
+                    Value::String(background_color.into()),
+                );
+            }
+        }
+    }
+    payload["styles"] = Value::Object(styles);
+}
+
+#[cfg(desktop)]
 fn apply_cli_display(
     payload: &mut Value,
     context: Option<crate::state::CliSessionContext>,
@@ -641,6 +695,27 @@ fn apply_cli_display(
     }
     payload["title"] = Value::String(title_parts.join(" · "));
     payload["body"] = Value::String(body);
+    apply_agent_hook_appearance(payload);
+}
+
+#[cfg(desktop)]
+fn context_for_event(
+    context: &mut crate::state::CliSessionContext,
+    event_type: &str,
+    turn_id: Option<&str>,
+) -> crate::state::CliSessionContext {
+    let turn_prompt = turn_id.and_then(|turn_id| {
+        if event_type == "stop" {
+            context.take_prompt_for_turn(turn_id)
+        } else {
+            context.prompt_for_turn(turn_id).map(str::to_owned)
+        }
+    });
+    let mut selected = context.clone();
+    if turn_id.is_some() {
+        selected.last_prompt = turn_prompt;
+    }
+    selected
 }
 
 #[cfg(desktop)]
@@ -651,10 +726,13 @@ async fn enrich_cli_payload(
     show_prompt: bool,
 ) {
     let key = cli_context_key(payload);
+    let event_type = hook_string(payload, "event_type").unwrap_or_default();
+    let turn_id = hook_string(payload, "turn_id");
     let context = {
         let mut contexts = state.cli_session_contexts.write().await;
         update_context_map(&mut contexts, payload);
-        key.and_then(|key| contexts.get(&key).cloned())
+        key.and_then(|key| contexts.get_mut(&key))
+            .map(|context| context_for_event(context, &event_type, turn_id.as_deref()))
     };
     apply_cli_display(payload, context, show_project_name, show_prompt);
 }
@@ -844,11 +922,16 @@ mod cli_context_tests {
         let prompt = serde_json::json!({
             "cli_id": "codex",
             "session_id": "thread-1",
+            "turn_id": "turn-1",
             "prompt": "  构建\n安装包  "
         });
         let key = update_context_map(&mut contexts, &prompt).unwrap();
         assert_eq!(key, "codex:thread-1");
         assert_eq!(contexts[&key].last_prompt.as_deref(), Some("构建 安装包"));
+        assert_eq!(
+            contexts[&key].prompt_for_turn("turn-1"),
+            Some("构建 安装包")
+        );
 
         let title = serde_json::json!({
             "cli_id": "codex",
@@ -874,12 +957,64 @@ mod cli_context_tests {
                 title: Some("修复登录页".into()),
                 last_prompt: Some("重新构建\nMSI".into()),
                 cwd: None,
+                ..Default::default()
             }),
             false,
             true,
         );
         assert_eq!(payload["title"].as_str(), Some("Kimi Code · 重新构建 MSI"));
         assert_eq!(payload["body"].as_str(), Some("Turn completed."));
+    }
+
+    fn queued_kimi_context() -> CliSessionContext {
+        let mut context = CliSessionContext::default();
+        context.last_prompt = Some("提示词 B".into());
+        context.cache_turn_prompt("turn-1".into(), "提示词 A".into());
+        context.cache_turn_prompt("turn-2".into(), "提示词 B".into());
+        context
+    }
+
+    #[test]
+    fn kimi_stop_uses_the_prompt_for_each_completed_turn() {
+        let mut context = queued_kimi_context();
+        let first = context_for_event(&mut context, "stop", Some("turn-1"));
+        assert_eq!(first.last_prompt.as_deref(), Some("提示词 A"));
+        let second = context_for_event(&mut context, "stop", Some("turn-2"));
+        assert_eq!(second.last_prompt.as_deref(), Some("提示词 B"));
+        assert!(context.turn_prompts.is_empty());
+    }
+
+    #[test]
+    fn kimi_out_of_order_stops_keep_the_correct_prompts() {
+        let mut context = queued_kimi_context();
+        let second = context_for_event(&mut context, "stop", Some("turn-2"));
+        assert_eq!(second.last_prompt.as_deref(), Some("提示词 B"));
+        let first = context_for_event(&mut context, "stop", Some("turn-1"));
+        assert_eq!(first.last_prompt.as_deref(), Some("提示词 A"));
+    }
+
+    #[test]
+    fn kimi_unknown_turn_does_not_borrow_another_prompt() {
+        let mut context = queued_kimi_context();
+        let unknown = context_for_event(&mut context, "stop", Some("turn-unknown"));
+        assert_eq!(unknown.last_prompt, None);
+        let legacy = context_for_event(&mut context, "stop", None);
+        assert_eq!(legacy.last_prompt.as_deref(), Some("提示词 B"));
+    }
+
+    #[test]
+    fn turn_prompt_cache_is_bounded_and_updates_existing_turns() {
+        let mut context = CliSessionContext::default();
+        for index in 0..33 {
+            context.cache_turn_prompt(format!("turn-{index}"), format!("提示词 {index}"));
+        }
+        assert_eq!(context.turn_prompts.len(), 32);
+        assert_eq!(context.prompt_for_turn("turn-0"), None);
+        assert_eq!(context.prompt_for_turn("turn-1"), Some("提示词 1"));
+
+        context.cache_turn_prompt("turn-32".into(), "更新后的提示词".into());
+        assert_eq!(context.turn_prompts.len(), 32);
+        assert_eq!(context.prompt_for_turn("turn-32"), Some("更新后的提示词"));
     }
 
     #[test]
@@ -906,6 +1041,7 @@ mod cli_context_tests {
                 title: None,
                 last_prompt: Some("run the tests".into()),
                 cwd: None,
+                ..Default::default()
             }),
             false,
             true,
@@ -927,6 +1063,7 @@ mod cli_context_tests {
                 title: None,
                 last_prompt: Some("修复\n登录页".into()),
                 cwd: Some("E:\\GoProject\\deepNotifier".into()),
+                ..Default::default()
             }),
             true,
             true,
@@ -943,6 +1080,7 @@ mod cli_context_tests {
                 title: None,
                 last_prompt: Some("修复\n登录页".into()),
                 cwd: Some("E:\\GoProject\\deepNotifier".into()),
+                ..Default::default()
             }),
             false,
             false,
@@ -1026,6 +1164,28 @@ mod cli_context_tests {
         assert!(body.ends_with('…'));
         assert!(!body.contains('\n'));
         assert!(!body.contains("base64"));
+    }
+
+    #[test]
+    fn agent_hook_colors_default_without_overriding_source_styles() {
+        let mut payload = serde_json::json!({
+            "cli_id": "kimi",
+            "event_type": "stop",
+            "type": "custom_agent",
+            "styles": {
+                "title": { "background_color": "#EEF2FF" }
+            }
+        });
+        apply_cli_display(&mut payload, None, false, false);
+
+        assert_eq!(payload["type"], "custom_agent");
+        assert_eq!(payload["tag"], "Agent Hook");
+        assert_eq!(payload["styles"]["type"]["color"], "#6D28D9");
+        assert_eq!(payload["styles"]["tag"]["background_color"], "#F3E8FF");
+        assert_eq!(payload["styles"]["title"]["color"], "#312E81");
+        assert_eq!(payload["styles"]["title"]["background_color"], "#EEF2FF");
+        assert_eq!(payload["styles"]["body"]["background_color"], "#F8FAFC");
+        assert!(payload["styles"].get("url").is_none());
     }
 
     #[test]

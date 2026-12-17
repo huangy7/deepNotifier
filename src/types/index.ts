@@ -305,11 +305,27 @@ export interface NotificationDeviceState {
   popup_shown?: boolean;
 }
 
+export interface NotificationFieldStyle {
+  color?: string;
+  background_color?: string;
+}
+
+export interface NotificationDisplayStyles {
+  type?: NotificationFieldStyle;
+  title?: NotificationFieldStyle;
+  tag?: NotificationFieldStyle;
+  description?: NotificationFieldStyle;
+  body?: NotificationFieldStyle;
+}
+
 export interface NotificationEvent {
   id: string;
   source: NotificationSource;
   event_type: string;
+  type?: string;
   title: string;
+  tag?: string;
+  description?: string;
   body: string;
   severity: Severity;
   timestamp: string;
@@ -318,6 +334,7 @@ export interface NotificationEvent {
   todo?: TodoEvent;
   expires_at?: string;
   device_state?: NotificationDeviceState;
+  styles?: NotificationDisplayStyles;
 }
 
 export interface TimerState {

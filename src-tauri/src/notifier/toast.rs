@@ -31,10 +31,18 @@ pub enum ToastAction {
 #[derive(Debug, Clone, Serialize)]
 pub struct ToastItemView {
     pub id: u64,
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub notification_type: Option<String>,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     pub body: String,
     pub severity: Severity,
     pub action: Option<ToastAction>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub styles: Option<dn_core::NotificationDisplayStyles>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,17 +65,27 @@ impl ToastItem {
     fn view(&self) -> ToastItemView {
         ToastItemView {
             id: self.id,
+            notification_type: self
+                .event
+                .as_ref()
+                .and_then(|event| event.notification_type.clone()),
             title: self.title.clone(),
+            tag: self.event.as_ref().and_then(|event| event.tag.clone()),
+            description: self
+                .event
+                .as_ref()
+                .and_then(|event| event.description.clone()),
             body: self.body.clone(),
             severity: self.severity.clone(),
             action: self.action.clone(),
+            styles: self.event.as_ref().and_then(|event| event.styles.clone()),
         }
     }
 }
 
 static LAST_STATE: OnceLock<RwLock<Option<ToastSnapshot>>> = OnceLock::new();
 static DETAIL_EVENT: OnceLock<RwLock<Option<NotificationEvent>>> = OnceLock::new();
-const DETAIL_WIDTH_LOGICAL: f64 = 560.0;
+const DETAIL_WIDTH_LOGICAL: f64 = 720.0;
 const DETAIL_MIN_HEIGHT_LOGICAL: f64 = 180.0;
 const DETAIL_MAX_HEIGHT_LOGICAL: f64 = 520.0;
 
@@ -343,6 +361,16 @@ fn broadcast(app_handle: &tauri::AppHandle, snapshot: &ToastSnapshot) {
     let _ = window.emit("toast-state", snapshot);
     if count == 0 {
         crate::notifier::marquee::park_marquee_window(&window);
+    }
+}
+
+pub fn restore(app_handle: &tauri::AppHandle) {
+    let snapshot = LAST_STATE
+        .get()
+        .and_then(|lock| lock.read().ok())
+        .and_then(|state| state.clone());
+    if let Some(snapshot) = snapshot {
+        broadcast(app_handle, &snapshot);
     }
 }
 
@@ -823,7 +851,10 @@ mod tests {
             id: "event-1".into(),
             source: crate::notifier::dispatcher::NotificationSource::Custom,
             event_type: "test".into(),
+            notification_type: None,
             title: "Full title".into(),
+            tag: None,
+            description: None,
             body: "First line\nSecond line".into(),
             severity: Severity::Info,
             timestamp: chrono::Local::now(),
@@ -833,6 +864,7 @@ mod tests {
             todo: None,
             expires_at: None,
             device_state: None,
+            styles: None,
         };
         let mut q = Queue::default();
         q.enqueue_item_with_action(

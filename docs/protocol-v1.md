@@ -189,6 +189,8 @@ wss://<server>/api/v1/ws?token=<ws_token>
 
 ## 5. 实时通知与回执
 
+通知的 `type`、`title`、`tag`、`description`、`body`、`url` 展示字段全部可选，详见使用手册[通知展示字段协议](user-guide.zh-CN.md#通知展示字段协议)。
+
 服务端通过已绑定设备的 WSS 下发：
 
 ```json
@@ -199,7 +201,10 @@ wss://<server>/api/v1/ws?token=<ws_token>
     "id": "550e8400-e29b-41d4-a716-446655440000",
     "source": "GitHub",
     "event_type": "pull_request.opened",
+    "type": "pull_request",
     "title": "PR #42 opened",
+    "tag": "GitHub",
+    "description": "A new pull request is ready for review.",
     "body": "feat: add mobile support",
     "severity": "Info",
     "timestamp": "2026-12-10T12:00:00+08:00",

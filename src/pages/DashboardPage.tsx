@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bell, BellOff, Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { useNotifications } from "@/hooks/useNotifications";
@@ -9,6 +9,7 @@ import {
   NotificationDetailSheet,
   NotificationItem,
 } from "@/components/notifications/NotificationItem";
+import { ClearNotificationsDialog } from "@/components/notifications/ClearNotificationsDialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -84,7 +85,7 @@ function MobileConnectionStatus() {
 export function DashboardPage() {
   const t = useI18n();
   const { isMobile } = usePlatform();
-  const { notifications, clear } = useNotifications(200);
+  const { notifications, clear, clearBefore } = useNotifications(200);
   const { dndActive, toggle } = useDnd();
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
@@ -94,7 +95,8 @@ export function DashboardPage() {
   const [dateTo, setDateTo] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [selected, setSelected] = useState<NotificationEvent | null>(null);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [cleanupOpen, setCleanupOpen] = useState(false);
+  const [cleanupResult, setCleanupResult] = useState<string | null>(null);
   const prevLen = useRef(0);
 
   useEffect(() => {
@@ -139,18 +141,18 @@ export function DashboardPage() {
 
   const hasExtraFilters = severityFilter !== "all" || sourceFilter !== "all" || !!dateFrom || !!dateTo;
 
-  const handleClear = async () => {
-    await clear();
+  const handleCleared = (count: number) => {
     setSelected(null);
-    setConfirmClear(false);
+    setCleanupOpen(false);
+    setCleanupResult(t.history.clearResult.replace("{count}", String(count)));
   };
 
-  const handleOpen = (event: NotificationEvent) => {
+  const handleOpen = useCallback((event: NotificationEvent) => {
     setSelected(event);
     if (!event.device_state?.opened_at) {
       void api.mobileNotificationFeedback(event.id, "opened").catch(() => {});
     }
-  };
+  }, []);
 
   return (
     <div className={cn("flex h-full flex-col space-y-4", isMobile ? "space-y-3 p-3" : "p-5")}>
@@ -162,6 +164,7 @@ export function DashboardPage() {
           <p className="mt-0.5 font-mono text-xs text-text-muted">
             {filtered.length} {t.history.of} {notifications.length} {t.history.entries}
           </p>
+          {cleanupResult && <p className="mt-1 text-xs text-emerald-700">{cleanupResult}</p>}
         </div>
         <div className="flex items-center gap-2">
           {!isMobile && (
@@ -178,25 +181,17 @@ export function DashboardPage() {
               {dndActive ? t.dashboard.dndActive : t.dashboard.dndOff}
             </button>
           )}
-          {isMobile && confirmClear ? (
-            <>
-              <Button size="sm" variant="danger" onClick={handleClear}>
-                {t.mobile.confirm}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
-                {t.settings.poll.cancel}
-              </Button>
-            </>
-          ) : (
-            <Button
-              size="sm"
-              variant={isMobile ? "ghost" : "danger"}
-              onClick={() => isMobile ? setConfirmClear(true) : void handleClear()}
-              disabled={notifications.length === 0}
-            >
-              <Trash2 size={12} /> {t.history.clearAll}
-            </Button>
-          )}
+          <Button
+            size="sm"
+            variant={isMobile ? "ghost" : "secondary"}
+            onClick={() => {
+              setCleanupResult(null);
+              setCleanupOpen(true);
+            }}
+            disabled={notifications.length === 0}
+          >
+            <Trash2 size={12} /> {t.history.clearNotifications}
+          </Button>
         </div>
       </header>
 
@@ -316,6 +311,14 @@ export function DashboardPage() {
         )}
       </div>
 
+      {cleanupOpen && (
+        <ClearNotificationsDialog
+          onClose={() => setCleanupOpen(false)}
+          onClearAll={clear}
+          onClearBefore={clearBefore}
+          onCleared={handleCleared}
+        />
+      )}
       {selected && <NotificationDetailSheet event={selected} onClose={() => setSelected(null)} />}
     </div>
   );

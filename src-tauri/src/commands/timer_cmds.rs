@@ -177,7 +177,10 @@ fn spawn_timer_tick(
                 } else {
                     "timer.phase".into()
                 },
+                notification_type: None,
                 title: change.title,
+                tag: None,
+                description: None,
                 body: change.body,
                 severity: Severity::Warning,
                 timestamp: chrono::Local::now(),
@@ -187,6 +190,7 @@ fn spawn_timer_tick(
                 todo: None,
                 expires_at: None,
                 device_state: None,
+                styles: None,
             };
             let _ = state.notification_tx.send(event).await;
 

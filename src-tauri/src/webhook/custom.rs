@@ -1,6 +1,6 @@
 use crate::notifier::dispatcher::{NotificationEvent, NotificationSource, Severity};
 use chrono::Local;
-use dn_core::TodoEvent;
+use dn_core::{NotificationDisplayStyles, TodoEvent};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -66,6 +66,21 @@ fn clean_json_body(raw: &str) -> String {
     }
 }
 
+fn optional_string(payload: &Value, field: &str) -> Option<String> {
+    payload
+        .get(field)
+        .and_then(|value| value.as_str())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(String::from)
+}
+
+fn parse_styles(payload: &Value) -> Option<NotificationDisplayStyles> {
+    payload
+        .get("styles")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+}
+
 fn parse_severity(s: &str) -> Severity {
     match s.to_lowercase().as_str() {
         "warning" => Severity::Warning,
@@ -111,7 +126,7 @@ pub fn parse_custom_event(
                 .map(String::from)
         })
         .or_else(|| todo_text.clone())
-        .unwrap_or_else(|| "(no title)".into());
+        .unwrap_or_default();
 
     let raw_body = extract_by_path(payload, body_path)
         .or_else(|| {
@@ -121,7 +136,7 @@ pub fn parse_custom_event(
                 .map(String::from)
         })
         .or_else(|| todo_text.clone())
-        .unwrap_or_else(|| "(no body)".into());
+        .unwrap_or_default();
 
     let (title, body) = match &source {
         NotificationSource::Hook { .. } => {
@@ -163,16 +178,21 @@ pub fn parse_custom_event(
         } else {
             event_type
         },
+        notification_type: optional_string(payload, "type")
+            .or_else(|| optional_string(payload, "notification_type")),
         title,
+        tag: optional_string(payload, "tag"),
+        description: optional_string(payload, "description"),
         body,
         severity,
         timestamp: Local::now(),
         raw_payload,
-        url: None,
+        url: optional_string(payload, "url").or_else(|| optional_string(payload, "link")),
         pid,
         todo,
         expires_at: None,
         device_state: None,
+        styles: parse_styles(payload),
     }
 }
 
@@ -231,5 +251,55 @@ mod tests {
         );
         assert!(event.todo.is_none());
         assert_eq!(event.event_type, "custom.webhook");
+    }
+
+    #[test]
+    fn display_fields_are_mapped_and_all_are_optional() {
+        let event = parse_custom_event(
+            &serde_json::json!({
+                "type": "agent_hook",
+                "title": "Agent Hook completed",
+                "tag": "Agent Hook",
+                "description": "Automation completed successfully.",
+                "body": "Node analysis finished.",
+                "url": "https://example.com/tasks/HK-0824",
+                "styles": {
+                    "title": { "color": "#172B4D", "background_color": "#EEF2FF" },
+                    "url": { "color": "#FFFFFF", "background_color": "#0052CC" }
+                }
+            }),
+            "title",
+            "body",
+            "Info",
+        );
+        assert_eq!(event.notification_type.as_deref(), Some("agent_hook"));
+        assert_eq!(event.tag.as_deref(), Some("Agent Hook"));
+        assert_eq!(
+            event.description.as_deref(),
+            Some("Automation completed successfully.")
+        );
+        assert_eq!(
+            event.url.as_deref(),
+            Some("https://example.com/tasks/HK-0824")
+        );
+        let styles = event.styles.as_ref().unwrap();
+        assert_eq!(
+            styles.title.as_ref().unwrap().color.as_deref(),
+            Some("#172B4D")
+        );
+        assert_eq!(
+            styles.title.as_ref().unwrap().background_color.as_deref(),
+            Some("#EEF2FF")
+        );
+        assert!(serde_json::to_value(styles).unwrap().get("url").is_none());
+
+        let empty = parse_custom_event(&serde_json::json!({}), "title", "body", "Info");
+        assert_eq!(empty.title, "");
+        assert_eq!(empty.body, "");
+        assert_eq!(empty.notification_type, None);
+        assert_eq!(empty.tag, None);
+        assert_eq!(empty.description, None);
+        assert_eq!(empty.url, None);
+        assert_eq!(empty.styles, None);
     }
 }

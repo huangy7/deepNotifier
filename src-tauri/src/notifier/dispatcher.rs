@@ -4,6 +4,26 @@ use tauri_plugin_notification::NotificationExt;
 
 pub use dn_core::models::{NotificationEvent, NotificationSource, Severity};
 
+/// Back-fill `popup_shown` for events that were persisted before dispatch
+/// (the WebSocket ingest path writes history first, then forwards here).
+/// Returns the merged state when history changed so the caller can notify
+/// the frontend.
+fn sync_popup_shown(
+    history: &mut crate::history::store::NotificationHistory,
+    event_id: &str,
+) -> Option<dn_core::NotificationDeviceState> {
+    let mut state = history.device_state(event_id).unwrap_or_default();
+    if state.popup_shown {
+        return None;
+    }
+    state.popup_shown = true;
+    if history.update_device_state(event_id, state.clone()) {
+        Some(state)
+    } else {
+        None
+    }
+}
+
 #[cfg(desktop)]
 struct NotificationChannels {
     popup: bool,
@@ -101,13 +121,18 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
                     NotificationSource::Hook { .. } => "cli",
                     _ => "webhook",
                 };
-                let is_new = {
+                let (is_new, popup_sync) = {
                     let mut hist = history.write().await;
                     if hist.contains_id(&event.id) {
-                        false
+                        let sync = if popup_shown {
+                            sync_popup_shown(&mut hist, &event.id)
+                        } else {
+                            None
+                        };
+                        (false, sync)
                     } else {
                         hist.push(event.clone());
-                        true
+                        (true, None)
                     }
                 };
                 if is_new {
@@ -119,6 +144,15 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
                     )
                     .await;
                     let _ = app_handle.emit("notification", &event);
+                }
+                if let Some(device_state) = popup_sync {
+                    let _ = app_handle.emit(
+                        "notification-device-state",
+                        serde_json::json!({
+                            "event_id": event.id,
+                            "device_state": device_state,
+                        }),
+                    );
                 }
 
                 tracing::info!("Dispatching notification: '{}', DND={}", event.title, dnd);
@@ -280,24 +314,21 @@ mod tests {
     }
 
     #[test]
-    fn default_hook_channels_preserve_existing_behavior() {
+    fn default_hook_channels_only_enable_popups() {
         let cfg = AppConfig::default();
-        for event_type in ["stop", "notification"] {
+        for event_type in ["stop", "notification", "posttooluse"] {
             let channels = notification_channels(&cfg, &hook_source(), event_type);
             assert!(channels.popup);
-            assert!(channels.sound);
-            assert!(channels.marquee);
+            assert!(!channels.sound);
+            assert!(!channels.marquee);
         }
-
-        let approval = notification_channels(&cfg, &hook_source(), "posttooluse");
-        assert!(approval.popup);
-        assert!(approval.sound);
-        assert!(!approval.marquee);
     }
 
     #[test]
     fn global_switches_suppress_all_hook_channels() {
         let mut cfg = AppConfig::default();
+        cfg.hook.on_stop_sound = true;
+        cfg.hook.on_stop_marquee = true;
         cfg.notification.tray_enabled = false;
         cfg.notification.sound_enabled = false;
         cfg.notification.marquee_enabled = false;
@@ -311,6 +342,12 @@ mod tests {
     #[test]
     fn event_switches_control_each_hook_channel() {
         let mut cfg = AppConfig::default();
+        cfg.notification.sound_enabled = true;
+        cfg.notification.marquee_enabled = true;
+        cfg.hook.on_stop_sound = true;
+        cfg.hook.on_stop_marquee = true;
+        cfg.hook.on_notification_sound = true;
+        cfg.hook.on_notification_marquee = true;
         cfg.hook.on_stop_popup = false;
         cfg.hook.on_stop_sound = false;
         cfg.hook.on_stop_marquee = false;
@@ -331,6 +368,9 @@ mod tests {
     #[test]
     fn approval_timeout_supports_popup_and_marquee_switches() {
         let mut cfg = AppConfig::default();
+        cfg.notification.sound_enabled = true;
+        cfg.notification.marquee_enabled = true;
+        cfg.hook.approval_timeout_sound_enabled = true;
         cfg.hook.approval_timeout_marquee_enabled = true;
         let channels = notification_channels(&cfg, &hook_source(), "posttooluse");
         assert!(channels.popup);
@@ -347,6 +387,8 @@ mod tests {
     #[test]
     fn non_hook_channels_ignore_hook_switches() {
         let mut cfg = AppConfig::default();
+        cfg.notification.sound_enabled = true;
+        cfg.notification.marquee_enabled = true;
         cfg.hook.on_stop_popup = false;
         cfg.hook.on_stop_sound = false;
         cfg.hook.on_stop_marquee = false;
@@ -363,6 +405,78 @@ mod tests {
         assert!(cfg.hook.on_stop_popup);
         assert!(cfg.hook.on_notification_popup);
         assert!(cfg.hook.approval_timeout_popup_enabled);
+    }
+
+    fn history_with_event(test: &str) -> (std::path::PathBuf, crate::history::store::NotificationHistory) {
+        let dir = std::env::temp_dir().join(format!(
+            "deepnotifier-dispatcher-{test}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut history = crate::history::store::NotificationHistory::load(&dir, 10);
+        let event = NotificationEvent {
+            id: "ws-1".into(),
+            source: NotificationSource::Custom,
+            event_type: "test".into(),
+            notification_type: None,
+            title: "title".into(),
+            tag: None,
+            description: None,
+            body: "body".into(),
+            severity: Severity::Info,
+            timestamp: chrono::Local::now(),
+            raw_payload: None,
+            url: None,
+            pid: None,
+            todo: None,
+            expires_at: None,
+            device_state: None,
+            styles: None,
+        };
+        history.push(event);
+        (dir, history)
+    }
+
+    #[test]
+    fn sync_popup_shown_backfills_pre_persisted_event() {
+        let (dir, mut history) = history_with_event("backfill");
+        let state = sync_popup_shown(&mut history, "ws-1").expect("state synced");
+        assert!(state.popup_shown);
+        assert!(history.device_state("ws-1").unwrap().popup_shown);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sync_popup_shown_is_idempotent() {
+        let (dir, mut history) = history_with_event("idempotent");
+        assert!(sync_popup_shown(&mut history, "ws-1").is_some());
+        assert!(sync_popup_shown(&mut history, "ws-1").is_none());
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sync_popup_shown_preserves_interaction_state() {
+        let (dir, mut history) = history_with_event("preserve");
+        let opened_at = chrono::Local::now();
+        history.update_device_state(
+            "ws-1",
+            dn_core::NotificationDeviceState {
+                opened_at: Some(opened_at),
+                closed_at: None,
+                popup_shown: false,
+            },
+        );
+        let state = sync_popup_shown(&mut history, "ws-1").expect("state synced");
+        assert!(state.popup_shown);
+        assert_eq!(state.opened_at, Some(opened_at));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn sync_popup_shown_ignores_unknown_event() {
+        let (dir, mut history) = history_with_event("unknown");
+        assert!(sync_popup_shown(&mut history, "missing").is_none());
+        std::fs::remove_dir_all(dir).ok();
     }
 }
 

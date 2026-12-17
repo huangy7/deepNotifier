@@ -42,18 +42,25 @@ for (const endpoint of updater.endpoints) {
     console.error(`${updaterPath}: invalid updater endpoint URL`);
     process.exit(1);
   }
-  if (url.protocol !== "https:") {
-    console.error(`${updaterPath}: updater endpoints must use HTTPS`);
+  const allowHttp = updater.dangerousInsecureTransportProtocol === true;
+  if (url.protocol !== "https:" && !(allowHttp && url.protocol === "http:")) {
+    console.error(
+      `${updaterPath}: updater endpoints must use HTTPS, or set dangerousInsecureTransportProtocol to true for HTTP`,
+    );
     process.exit(1);
+  }
+  if (url.protocol === "http:") {
+    console.warn(`WARNING: insecure HTTP updater endpoint enabled: ${endpoint}`);
   }
 }
 
-if (typeof updater.pubkey !== "string" || !updater.pubkey.trim()) {
-  console.error(`${updaterPath}: pubkey must be a non-empty string`);
-  process.exit(1);
-}
-
-const tauriConfig = { plugins: { updater } };
+const createUpdaterArtifacts = Boolean(
+  process.env.TAURI_SIGNING_PRIVATE_KEY || process.env.TAURI_SIGNING_PRIVATE_KEY_PATH,
+);
+const tauriConfig = {
+  plugins: { updater },
+  ...(createUpdaterArtifacts ? { bundle: { createUpdaterArtifacts: true } } : {}),
+};
 await mkdir(path.dirname(outputFile), { recursive: true });
 await writeFile(outputFile, `${JSON.stringify(tauriConfig, null, 2)}\n`, "utf8");
 console.log(`Prepared updater build config: ${outputFile}`);

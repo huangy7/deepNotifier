@@ -18,10 +18,29 @@ pub async fn get_notifications(
 }
 
 #[tauri::command]
-pub async fn clear_notifications(state: State<'_, AppState>) -> Result<(), String> {
+pub async fn clear_notifications(state: State<'_, AppState>) -> Result<usize, String> {
     let mut history = state.history.write().await;
-    history.clear();
-    Ok(())
+    Ok(history.clear())
+}
+
+fn cleanup_cutoff(
+    older_than_days: u32,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    if !(1..=3650).contains(&older_than_days) {
+        return Err("older_than_days must be between 1 and 3650".into());
+    }
+    Ok(now - chrono::Duration::days(i64::from(older_than_days)))
+}
+
+#[tauri::command]
+pub async fn clear_notifications_before(
+    state: State<'_, AppState>,
+    older_than_days: u32,
+) -> Result<usize, String> {
+    let cutoff = cleanup_cutoff(older_than_days, chrono::Utc::now())?;
+    let mut history = state.history.write().await;
+    Ok(history.clear_before(cutoff))
 }
 
 #[cfg(desktop)]
@@ -41,7 +60,10 @@ pub async fn cli_alert_preview(
             cli_name: "Claude Code".into(),
         },
         event_type,
+        notification_type: None,
         title,
+        tag: None,
+        description: None,
         body,
         severity: Severity::Info,
         timestamp: chrono::Local::now(),
@@ -51,6 +73,7 @@ pub async fn cli_alert_preview(
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     };
     state
         .notification_tx
@@ -85,4 +108,33 @@ pub async fn debug_get_pending_pid(state: State<'_, AppState>) -> Result<Option<
     let pid = *guard;
     tracing::info!(?pid, "debug_get_pending_pid");
     Ok(pid)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn now() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-12-16T08:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc)
+    }
+
+    #[test]
+    fn cleanup_cutoff_uses_rolling_days() {
+        assert_eq!(
+            cleanup_cutoff(30, now()).unwrap(),
+            now() - chrono::Duration::days(30)
+        );
+        assert_eq!(
+            cleanup_cutoff(3650, now()).unwrap(),
+            now() - chrono::Duration::days(3650)
+        );
+    }
+
+    #[test]
+    fn cleanup_cutoff_rejects_out_of_range_days() {
+        assert!(cleanup_cutoff(0, now()).is_err());
+        assert!(cleanup_cutoff(3651, now()).is_err());
+    }
 }

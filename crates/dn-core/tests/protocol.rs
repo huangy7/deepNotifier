@@ -6,7 +6,10 @@ fn sample_event() -> NotificationEvent {
         id: "550e8400-e29b-41d4-a716-446655440000".into(),
         source: NotificationSource::GitHub,
         event_type: "pull_request.opened".into(),
+        notification_type: None,
         title: "PR #42 opened".into(),
+        tag: None,
+        description: None,
         body: "feat: mobile".into(),
         severity: Severity::Warning,
         timestamp: Local::now(),
@@ -16,7 +19,59 @@ fn sample_event() -> NotificationEvent {
         todo: None,
         expires_at: None,
         device_state: None,
+        styles: None,
     }
+}
+
+#[test]
+fn optional_display_fields_roundtrip_and_default_when_missing() {
+    let mut event = sample_event();
+    event.notification_type = Some("agent_hook".into());
+    event.tag = Some("Agent Hook".into());
+    event.description = Some("Automation completed.".into());
+    event.styles = Some(NotificationDisplayStyles {
+        title: Some(NotificationFieldStyle {
+            color: Some("#172B4D".into()),
+            background_color: Some("#EEF2FF".into()),
+        }),
+        ..NotificationDisplayStyles::default()
+    });
+    let json = serde_json::to_string(&event).unwrap();
+    assert!(json.contains("\"type\":\"agent_hook\""));
+    let restored: NotificationEvent = serde_json::from_str(&json).unwrap();
+    assert_eq!(restored.notification_type.as_deref(), Some("agent_hook"));
+    assert_eq!(restored.tag.as_deref(), Some("Agent Hook"));
+    assert_eq!(
+        restored.description.as_deref(),
+        Some("Automation completed.")
+    );
+    let title_style = restored.styles.as_ref().unwrap().title.as_ref().unwrap();
+    assert_eq!(title_style.color.as_deref(), Some("#172B4D"));
+    assert_eq!(title_style.background_color.as_deref(), Some("#EEF2FF"));
+
+    let without_display_fields = serde_json::json!({
+        "id": "event-1",
+        "source": "Custom",
+        "event_type": "custom.webhook",
+        "severity": "Info",
+        "timestamp": "2026-12-10T12:00:00+08:00",
+        "raw_payload": null,
+        "url": null
+    });
+    let restored: NotificationEvent = serde_json::from_value(without_display_fields).unwrap();
+    assert_eq!(restored.title, "");
+    assert_eq!(restored.body, "");
+    assert_eq!(restored.notification_type, None);
+    assert_eq!(restored.tag, None);
+    assert_eq!(restored.description, None);
+    assert_eq!(restored.styles, None);
+
+    let mut null_text_fields = serde_json::to_value(&restored).unwrap();
+    null_text_fields["title"] = serde_json::Value::Null;
+    null_text_fields["body"] = serde_json::Value::Null;
+    let restored: NotificationEvent = serde_json::from_value(null_text_fields).unwrap();
+    assert_eq!(restored.title, "");
+    assert_eq!(restored.body, "");
 }
 
 #[test]
