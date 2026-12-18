@@ -1488,10 +1488,26 @@ async fn http_proxy_connect_tunnel_succeeds() {
 
 #[test]
 fn proxy_helpers_handle_no_proxy_credentials_and_ipv6() {
-    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "localhost"));
-    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "api.internal"));
-    assert!(no_proxy_matches("[::1],localhost", "::1"));
-    assert!(!no_proxy_matches("localhost,.internal", "example.com"));
+    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "localhost", 443));
+    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "api.internal", 443));
+    assert!(no_proxy_matches("[::1],localhost", "::1", 443));
+    assert!(!no_proxy_matches("localhost,.internal", "example.com", 443));
+    assert!(no_proxy_matches("example.com:8443", "example.com", 8443));
+    assert!(!no_proxy_matches("example.com:8443", "example.com", 443));
+    assert!(no_proxy_matches("[::1]:8443", "::1", 8443));
+    assert!(!no_proxy_matches("[::1]:8443", "::1", 443));
+
+    let env = HashMap::from([
+        ("HTTPS_PROXY", ""),
+        ("ALL_PROXY", "socks5://proxy:1080"),
+    ]);
+    assert_eq!(
+        select_env_value(&["HTTPS_PROXY", "ALL_PROXY"], |key| {
+            env.get(key).map(|value| value.to_string())
+        })
+        .as_deref(),
+        Some("socks5://proxy:1080")
+    );
 
     let proxy = url::Url::parse("http://alice:p%40ss@proxy.corp:8080").unwrap();
     assert_eq!(

@@ -461,37 +461,55 @@ fn is_loopback_host(host: &str) -> bool {
             .is_ok_and(|ip| ip.is_loopback())
 }
 
-fn no_proxy_matches(raw: &str, host: &str) -> bool {
+fn select_env_value(keys: &[&str], lookup: impl Fn(&str) -> Option<String>) -> Option<String> {
+    keys.iter()
+        .filter_map(|key| lookup(key))
+        .find(|value| !value.trim().is_empty())
+}
+
+fn no_proxy_matches(raw: &str, host: &str, port: u16) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
     raw.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
         let entry = entry.to_ascii_lowercase();
         if entry == "*" {
             return true;
         }
-        let entry = if let Some(rest) = entry.strip_prefix('[') {
-            rest.split(']').next().unwrap_or(rest)
+        let (entry_host, entry_port) = if let Some(rest) = entry.strip_prefix('[') {
+            let (host, after) = rest.split_once(']').unwrap_or((rest, ""));
+            let port = after.strip_prefix(':').and_then(|value| value.parse().ok());
+            (host, port)
         } else if entry.matches(':').count() == 1 {
-            entry.split(':').next().unwrap_or(&entry)
+            let (host, value) = entry.split_once(':').unwrap_or((&entry, ""));
+            let port = if value.is_empty() {
+                None
+            } else {
+                match value.parse::<u16>() {
+                    Ok(port) => Some(port),
+                    Err(_) => return false,
+                }
+            };
+            (host, port)
         } else {
-            &entry
+            (entry.as_str(), None)
         };
-        let entry = entry.trim_start_matches('.');
-        host == entry || host.ends_with(&format!(".{entry}"))
+        if entry_port.is_some_and(|configured| configured != port) {
+            return false;
+        }
+        let entry_host = entry_host.trim_start_matches('.');
+        host == entry_host || host.ends_with(&format!(".{entry_host}"))
     })
 }
 
-fn proxy_for_host(host: &str) -> Result<Option<url::Url>, String> {
-    let no_proxy = ["NO_PROXY", "no_proxy"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok())
+fn proxy_for_host(host: &str, port: u16) -> Result<Option<url::Url>, String> {
+    let no_proxy = select_env_value(&["NO_PROXY", "no_proxy"], |key| std::env::var(key).ok())
         .unwrap_or_default();
-    if is_loopback_host(host) || no_proxy_matches(&no_proxy, host) {
+    if is_loopback_host(host) || no_proxy_matches(&no_proxy, host, port) {
         return Ok(None);
     }
-    let raw = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
-        .iter()
-        .find_map(|key| std::env::var(key).ok())
-        .filter(|value| !value.trim().is_empty());
+    let raw = select_env_value(
+        &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"],
+        |key| std::env::var(key).ok(),
+    );
     let Some(raw) = raw else {
         return Ok(None);
     };
@@ -700,7 +718,7 @@ async fn open_ws(endpoint: &ServerEndpoint, ws_token: &str) -> Result<WsStream, 
         .port_or_known_default()
         .ok_or_else(|| ConnectionError::from("server URL is missing port"))?;
     let connector = websocket_connector(endpoint).map_err(ConnectionError::Other)?;
-    let proxy = proxy_for_host(&host).map_err(ConnectionError::Other)?;
+    let proxy = proxy_for_host(&host, port).map_err(ConnectionError::Other)?;
     let result = tokio::time::timeout(Duration::from_secs(CONNECT_TIMEOUT_SECS), async {
         let tcp = match proxy {
             Some(proxy) => connect_via_proxy(&proxy, &host, port)
