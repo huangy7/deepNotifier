@@ -172,6 +172,14 @@ pub enum ServerMessage {
         v: u8,
         event: NotificationEvent,
     },
+    ApiTokenRotated {
+        #[serde(default = "default_v")]
+        v: u8,
+        rotation_id: String,
+        api_token: String,
+        expires_at: String,
+        old_token_grace_seconds: u64,
+    },
     Ping {
         #[serde(default = "default_v")]
         v: u8,
@@ -243,6 +251,11 @@ pub enum ClientMessage {
         event_id: String,
         action: NotificationFeedbackAction,
         occurred_at: String,
+    },
+    ApiTokenRotationAck {
+        #[serde(default = "default_v")]
+        v: u8,
+        rotation_id: String,
     },
 }
 

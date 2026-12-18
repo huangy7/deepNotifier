@@ -63,7 +63,7 @@ Windows 图形界面卸载时会询问是否同时移除 Agent Hook：选择「�
 - **搜索**：按标题或内容搜索
 - **筛选**：按级别、来源或日期范围筛选
 - **清理通知**：清除 7 天、30 天、90 天或自定义天数之前的通知，也可清空全部；确认前会显示实际清理时间边界，完成后显示删除条数
-- **弹窗状态**：当时实际弹出桌面弹窗的通知，初始会显示「弹窗未点击」；通过桌面弹窗或通知中心打开详情后，实时更新为「已查看」并发送 `opened` 回执。「已查看」仅表示主动打开过通知，不代表已阅读正文
+- **弹窗状态**：实际弹出过桌面弹窗的通知，初始会显示「弹窗未点击」；通过桌面弹窗或通知中心打开详情后，实时更新为「已查看」并发送 `opened` 回执。即使当初没有实际弹窗，主动打开详情后也会显示「已查看」。「已查看」仅表示主动打开过通知，不代表已阅读正文
 
 ---
 
@@ -138,10 +138,12 @@ curl -X POST http://localhost:3927/webhook/custom \
 4. 填写端点信息：
    - **端点名称**：便于识别的名称
    - **URL**：接口地址
-   - **间隔（秒）**：轮询频率
+   - **间隔（分钟）**：轮询频率；保存到配置时转换为秒
+   - **超时时间（秒）**：单次请求的超时时间，默认 30 秒
    - **请求方法**：GET 或 POST
    - **请求头**：自定义 HTTP 头
    - **POST 请求体**：请求内容（POST 方法时填写）
+   - **端点开关**：每个端点可独立启用或停用
 
 ### 方式三：Agent Hook（AI 编程辅助工具）
 
@@ -220,10 +222,10 @@ Agent 执行命令前会停下来等你批准（审批）。开启「审批超�
 
 收到通知时播放提示音。
 
-- **声音文件**：内置 4 种提示音 — ping、chime、bell、alarm
+- **声音文件**：共 12 种内置提示音 — 4 个合成音（ping、chime、bell、alarm）和 8 个 Klaudio WAV 音效；也可导入自定义音频
 - **音量**：0% ~ 100%，同时控制提示音和语音播报音量
 
-### 语音播报（TTS，仅 Windows）
+### 语音播报（TTS，桌面端仅 Windows；Android 见移动端章节）
 
 开启后朗读通知标题和正文，默认关闭，默认引擎为 **Windows 系统 TTS**。
 
@@ -246,10 +248,10 @@ Agent 执行命令前会停下来等你批准（审批）。开启「审批超�
 
 收到通知时，屏幕角落弹出应用内 Bitbucket 风格的弹窗卡片进行提醒，不再调用操作系统原生通知（Windows Toast / macOS / Linux libnotify）。
 
-- 淡蓝色背景（`#DEEBFF`），半透明效果（透明度复用滚动字幕的透明度设置）
+- 淡蓝色背景（`#DEEBFF`），与滚动字幕共享透明度设置，但卡片最低不透明度为 0.8，以保证文字对比度
 - 纯 SVG 等级图标：Info / Warning / Critical
 - 显示在屏幕工作区角落，不会遮挡任务栏
-- 多条通知自动排队依次显示；点击正文查看完整内容，点击 ✕ 手动关闭
+- 最多同时显示 4 张卡片，另有最多 20 条通知排队；点击正文查看完整内容，点击 ✕ 手动关闭
 
 弹窗显示时长按告警等级分别配置（**设置 → 通知提醒 → 弹窗通知**）：
 
@@ -294,28 +296,37 @@ Agent 执行命令前会停下来等你批准（审批）。开启「审批超�
 | 设置项 | 说明 | 默认值 |
 |--------|------|--------|
 | 预览 | 开启后实时预览字幕效果 | 关闭 |
-| 预设搭配 | 5 种一键风格 | — |
+| 预设搭配 | 15 种一键风格 | — |
 | 位置 | 屏幕顶部或底部 | 顶部 |
 | 持续时间 | 每条字幕在每个轨道的显示秒数 | 30 |
 | 轨道数 | 同时滚动的最大字幕条数（1~3），空闲轨道不占屏幕空间 | 2 |
 | 速度 | 滚动速度 | 100 |
-| 高度 | 单个轨道高度（像素），字幕条总高 = 高度 × 当前通知条数 | 40 |
-| 字体 | 9 种中英文字体可选 | System Sans |
+| 高度 | 单个轨道高度（像素），字幕条总高 = 高度 × 当前通知条数 | 52 |
+| 字体 | 10 种中英文字体可选 | Noto Sans SC |
 | 字体大小 | 文字大小（像素） | 16 |
-| 前置/后置图标 | 文字前后的 Emoji 装饰 | — |
-| 背景颜色 | 支持透明（输入 `transparent`） | `#1e3a5f` |
-| 文字颜色 | — | `#ffffff` |
-| 背景透明度 | 0% ~ 100%，数值越大背景越透明，文字始终不透明；100% 时背景全透明 | 10% |
+| 背景颜色 | 支持透明（输入 `transparent`） | `#090a0d` |
+| 文字颜色 | — | `#f5f5f2` |
+| 背景透明度 | 0% ~ 100%，数值越大背景越透明，文字始终不透明；100% 时背景全透明 | 24% |
 
 ### 预设搭配
 
 | 预设 | 风格 |
 |------|------|
-| 海报风格 | 深色背景 + 红色文字 + Impact 字体 |
-| 动漫游戏 | 紫色背景 + 金色文字 + ZCOOL 字体 |
-| 成熟商务 | 深蓝背景 + 白色文字 + Noto Serif |
-| 可爱少女 | 粉色背景 + 洋红文字 + Comic Sans |
-| 透明极简 | 透明背景 + 白色文字 + Noto Sans |
+| 霓虹赛博 | 深色背景 + 青色文字 + Noto Sans |
+| 温柔奶油 | 奶油色背景 + 棕色文字 + Noto Serif |
+| 极简高级 | 深色背景 + 米白文字 + Noto Sans |
+| 游戏竞技 | 深蓝背景 + 荧光绿文字 |
+| 国风雅致 | 墨绿背景 + 金色文字 + Noto Serif / 楷体 |
+| 活力多彩 | 紫色背景 + 白色文字 + ZCOOL 字体 |
+| 复古像素 | 深蓝背景 + 米色文字 + JetBrains Mono |
+| 未来玻璃 | 半透明蓝色背景 + 浅色文字 |
+| 报纸拼贴 | 报纸色背景 + 深色文字 + Noto Serif |
+| 森系手绘 | 灰绿背景 + 深绿文字 + Georgia / 楷体 |
+| 金属工业 | 金属灰背景 + 深色文字 + Impact |
+| 梦幻星空 | 星空蓝背景 + 米色文字 + Noto Serif |
+| 水墨山水 | 宣纸色背景 + 墨色文字 + Noto Serif / 楷体 |
+| 雅韵青绿 | 青绿背景 + 深绿文字 + Noto Serif / 楷体 |
+| 月影花窗 | 深蓝背景 + 深色文字 + Noto Serif / 楷体 |
 
 修改任意预设中的参数后，即视为自定义搭配。
 
@@ -409,20 +420,49 @@ Webhook 和轮询支持以下单条格式：
 
 ## 通知展示字段协议
 
-本节定义通知源向 deepNotifier 提交通知时使用的展示字段（v1）。自定义 Webhook、WSS 通知和移动端推送共用这些字段。
+本节先列出 `NotificationEvent` 的全部字段，再说明通知详情实际展示的字段。自定义 Webhook、WSS 通知和移动端推送共用这些展示字段。
 
-### 1. 基本原则
+### 1. NotificationEvent 完整字段
+
+下表描述完整的通知事件结构。“WSS 必填”只表示远程 `notification.event` 的必填字段；自定义 Webhook 会由客户端补全相应元数据。
+
+| 字段 | JSON 类型 | WSS 必填 | 通知详情展示或内部用途 |
+|------|-----------|----------|------------------------|
+| `id` | string | 是 | 不直接展示；用于去重、ACK、打开/关闭回执 |
+| `source` | string 或 object | 是 | 显示来源；`Poll`、`Hook` 使用带上下文字段的对象 |
+| `event_type` | string | 是 | 不直接展示；用于 Hook、待办等内部事件路由 |
+| `type` | string 或 null | 否 | 显示类型徽章，并影响详情左上角铃铛图标 |
+| `title` | string 或 null | 否 | 显示通知标题；缺失时使用 `tag`、`type` 或本地化“通知” |
+| `tag` | string 或 null | 否 | 在标题旁显示第一个标签徽章，保留单标签兼容性 |
+| `tags` | string[] 或 null | 否 | 在 `tag` 后依次展示全部标签；忽略空字符串并去重，共用 `styles.tag` 配色 |
+| `description` | string 或 null | 否 | 在正文上方显示摘要 |
+| `body` | string 或 null | 否 | 显示完整正文，保留换行并允许选择文本 |
+| `severity` | string | 是 | 显示优先级和对应样式：`Info`、`Warning`、`Critical` |
+| `timestamp` | string（RFC 3339） | 是 | 显示通知时间 |
+| `raw_payload` | 任意 JSON 或 null | 否 | 不在详情中展示；保留自定义 Webhook 原始 JSON，WSS 中固定为 `null` |
+| `url` | string 或 null | 否 | 提供时显示“前往处理 / Proceed”按钮 |
+| `styles` | object 或 null | 否 | 设置 `type`、`title`、`tag`、`description`、`body` 的颜色 |
+| `pid` | number 或 null | 否 | 不展示；保留来源进程信息 |
+| `todo` | object 或 null | 否 | 用于待办任务接入和更新，不作为通用详情字段展示 |
+| `expires_at` | string（RFC 3339）或 null | 否 | 控制过期后是否继续提醒，不直接展示 |
+| `device_state` | object 或 null | 否 | 控制弹窗状态、已查看状态和重复提醒抑制 |
+
+`todo` 可包含 `id`、`text`、`due_date`、`completed`。`device_state` 可包含 `opened_at`、`closed_at`、`popup_shown`，其中 `popup_shown` 控制是否显示“弹窗未点击”，`opened_at` 使其变为“已查看”。
+
+### 2. 通知详情展示规则
 
 - 数据格式为 JSON。
-- `type`、`title`、`tag`、`description`、`body`、`url` **全部为可选字段**，可以省略或设为 `null`；空字符串按未提供处理。
-- 客户端不得因缺少其中任何字段而拒绝通知。
-- 字段名称使用小写蛇形命名；本版六个字段均为单个单词。
+- `type`、`title`、`tag`、`tags`、`description`、`body`、`url` **全部为可选展示字段**，可以省略或设为 `null`；空字符串按未提供处理。
+- 客户端不得因缺少其中任何展示字段而拒绝通知。
+- `source` 是来源元数据，不属于上述可选展示字段：自定义 Webhook 会自动补为 `Custom`，WSS 的 `notification.event` 则必须提供。
+- 字段名称使用小写蛇形命名；本版七个展示字段均为单个单词。`tag` 保留单标签兼容性，`tags` 提供完整多标签数组。
 - 未识别字段不影响通知接收。自定义 Webhook 的原始 JSON 会继续保存在 `raw_payload` 中。
 
-### 2. 字段定义
+#### 2.1 字段定义
 
 | 字段 | JSON 类型 | 必须 | 含义与展示行为 |
 |------|-----------|------|----------------|
+| `source` | string 或 object | 按通道 | 来源元数据。自定义 Webhook 省略时自动为 `Custom`；WSS 事件必填。`Poll`、`Hook` 分别使用 `{ "Poll": { "endpoint_name": "..." } }`、`{ "Hook": { "cli_name": "..." } }` |
 | `type` | string | 否 | 通知类型，例如 `agent_hook`、`deployment`、`security_alert`。作为类型标签展示，不参与内部事件路由 |
 | `title` | string | 否 | 通知标题。缺少时依次使用 `tag`、`type` 或本地化“通知”作为标题 |
 | `tag` | string | 否 | 通知标签，例如 `Agent Hook`、`生产环境`。在标题旁显示为标签徽章 |
@@ -430,9 +470,11 @@ Webhook 和轮询支持以下单条格式：
 | `body` | string | 否 | 通知正文，支持多行文本；换行使用 `\n`。客户端保留换行并允许选择文本 |
 | `url` | string | 否 | 通知跳转链接。提供时显示“前往处理 / Proceed”按钮；省略时不显示按钮 |
 
+`source` 与 `tag` / `tags` 互不推导。来源中只有 `Poll` 和 `Hook` 因需要携带端点名称或 Agent 名称而使用对象结构，其他来源使用简单字符串；不要用标签重复表达来源信息。
+
 `url` 建议使用绝对 `https://` 地址。通知源应只提交可信链接，并避免在链接中放置密码、Token 等敏感信息。
 
-#### 2.1 字段展示颜色
+#### 2.2 字段展示颜色
 
 可选的 `styles` 对象允许通知源分别设置 `type`、`title`、`tag`、`description`、`body` 五个字段的字体颜色和控件背景颜色：
 
@@ -461,7 +503,7 @@ Webhook 和轮询支持以下单条格式：
 - `url` 不支持颜色配置。客户端始终使用内置主题绘制跳转按钮，并在解析时忽略、丢弃 `styles.url`，包括旧通知中的该配置。
 - 通知源负责保证自定义前景色与背景色具有足够对比度。无效 CSS 颜色可能由客户端忽略。
 
-#### 2.2 Agent Hook 默认配色
+#### 2.3 Agent Hook 默认配色
 
 通过 `/hook/cli` 接入的 Agent Hook 会自动获得 `type: "agent_hook"`、`tag: "Agent Hook"` 及以下默认配色，已有 Hook 无需修改或重新安装：
 
@@ -479,9 +521,11 @@ Webhook 和轮询支持以下单条格式：
 
 ```json
 {
+  "source": "Custom",
   "type": "agent_hook",
   "title": "Agent Hook 自动化任务触发与状态流转",
   "tag": "Agent Hook",
+  "tags": ["automation", "production"],
   "description": "外部 Agent Hook 规则已成功触发，执行自动化任务分析与节点状态流转。",
   "body": "任务执行详情：\n- 触发源：外部 Agent Hook 触发器（#HK-0824）\n- 状态流转：任务触发 → 节点分析 → 状态更新 → 完成反馈\n- 结果状态：已完成（Success）\n\n执行日志：\n[10:42:00] 接收到外部 Agent Hook 回调信号\n[10:42:05] 开始自动化任务分析与节点匹配\n[10:42:12] 更新节点状态为 Success，任务流转完成",
   "url": "https://example.com/tasks/HK-0824"
@@ -497,7 +541,7 @@ Webhook 和轮询支持以下单条格式：
 }
 ```
 
-空对象同样符合展示字段协议：
+空对象同样符合**展示字段协议**；但它不是完整的 WSS `NotificationEvent`。WSS 事件还需要 `id`、`source`、`event_type`、`severity`、`timestamp` 等必填元数据：
 
 ```json
 {}
@@ -549,7 +593,7 @@ WSS 的 `notification.event` 使用同一组字段，外层消息格式继续遵
 
 ### 6. 元数据与降级展示
 
-以下来源元数据继续用于界面和调度，但不属于本文的六个展示字段：
+以下来源元数据继续用于界面和调度，但不属于本文的七个展示字段：
 
 - `source`：显示通知来源。
 - `severity`：`Info`、`Warning`、`Critical` 分别对应低、中、高优先级样式。
@@ -652,6 +696,7 @@ $caBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\certs\deepnoti
 |------|--------|------|
 | `auth_required` / `authenticate` | 必需 | 通过 WSS 下发并完成 Token 或账密认证 |
 | `register_device` / `device_registered` | 必需 | 在同一 WSS 上注册设备、签发 `ws_token` 并绑定当前连接 |
+| `api_token_rotated` / `api_token_rotation_ack` | 建议支持 | 定期替换用户级 `api_token`；客户端持久化后确认，当前连接和 `ws_token` 不变 |
 | `catch_up` / `events` | 生产环境必需 | 断线补拉，按时间升序返回最多 200 条事件，并可携带本设备处理状态 |
 | `unregister_device` / `operation_succeeded` | 建议 | 客户端主动注销设备 |
 | `update_push_token` / `operation_succeeded` | 原生推送时需要 | 更新 FCM 或国内厂商 Token，并携带 `push_provider` |
@@ -660,7 +705,7 @@ $caBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\certs\deepnoti
 | `GET /healthz` | 仅部署入口 | 可选的健康检查，不属于 WSS 业务消息 |
 | `POST /push` | 仅 Demo | 模拟业务系统投递通知，不属于正式客户端协议 |
 
-所有协议 JSON 都带 `"v": 1`；时间使用带时区的 RFC 3339 格式。请求使用 `request_id` 关联响应，错误统一使用 `error.code` 和 `retryable`。API Token 是用户级凭据，`ws_token` 是设备级凭据，两者不要混用。
+所有 WSS 协议 JSON 都带数值字段 `"v": 1`；事件时间等字段使用带时区的 RFC 3339 格式，心跳 `ts` 使用 Unix 秒时间戳。请求使用 `request_id` 关联响应，错误统一使用 `error.code` 和 `retryable`。API Token 是用户级凭据，`ws_token` 是设备级凭据，两者不要混用。
 
 #### 3. 首次认证与设备注册
 
@@ -701,6 +746,8 @@ $caBase64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\certs\deepnoti
 
 `user` 可省略；提供后 App 会展示其中的 `username` 和 `display_name`。错误通过 `error.code`、脱敏的 `message` 和 `retryable` 返回，不再使用业务 REST 状态码。服务端应持久化设备与用户的关系，并保证 `ws_token` 难以猜测、可撤销。
 
+如果双方在 `hello.capabilities` 中都声明 `api_token_rotation`，服务端可在旧 Token 到期前发送 `api_token_rotated`。App 校验并保存新 Token 后返回 `api_token_rotation_ack`，后续认证使用最新 Token；当前 WSS 和 `ws_token` 不受影响。旧 Token 只在服务端指定的宽限期内继续有效。不支持该能力的旧端仍按原流程重新认证。完整字段见 [客户端—服务端协议 v1](protocol-v1.md)。
+
 #### 4. 建立长连接并推送通知
 
 注册成功后当前 WSS 已完成绑定。只有后续断线重连时，App 才使用保存的 `ws_token`：
@@ -712,7 +759,7 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 服务端验证 token 后必须先发送 `hello`：
 
 ```json
-{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration"] }
+{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"] }
 ```
 
 客户端会回应带自身 `capabilities` 的 `hello`。双方只使用共同支持的能力；省略该字段表示旧端不支持扩展。之后服务端每 25 秒发送一次 `{ "v": 1, "type": "ping", "ts": 1700000000 }`，客户端以相同 `ts` 返回 `pong`；连续两次未回应时可断开连接。
@@ -747,7 +794,7 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 
 桌面端进入 **设置 → 通知订阅 → 远程 WebSocket 订阅 → 服务端实现示例**，即可切换语言查看并复制完整代码（移动端不提供此入口）。
 
-> **Demo 边界**：示例默认监听 `0.0.0.0:3930`，接受任意非空 Token/账密和 WebSocket token，使用固定设备 ID 并向所有连接广播，便于快速联调。Rust Demo 额外提供内存事件补拉、能力协商、交互回执和过期时间；其他语言示例保留基础推送流程。它们都不实现真实用户校验、设备持久化、事件持久化、FCM/APNs 或 TLS，不能原样暴露到公网。`/push` 也只是测试入口，生产环境应由你的业务服务在认证后调用内部投递逻辑。
+> **Demo 边界**：示例默认监听 `0.0.0.0:3930`，接受任意非空 API Token/账密，设备注册时生成随机设备 ID 和 `ws_token`，后续重连会校验已签发的 `ws_token`。通知向所有已注册连接广播，便于快速联调。Rust Demo 额外提供内存事件补拉、能力协商、交互回执、过期时间和 API Token 定期轮换（默认每 300 秒，可用 `DEMO_API_TOKEN_ROTATE_SECS` 调整，设为 `0` 关闭）；其他语言示例保留基础推送流程。它们都不实现真实用户校验、设备持久化、事件持久化、FCM/APNs 或 TLS，不能原样暴露到公网。`/push` 也只是测试入口，生产环境应由你的业务服务在认证后调用内部投递逻辑。
 
 #### 6. 本地联调与推送测试
 
@@ -780,7 +827,7 @@ server {
 2. 在同一页面的「自签名证书工具」中输入电脑 IP 并生成证书，分别下载三个文件。该工具不会自动配置任何服务端。
 3. 将下载的服务端证书和私钥放到上面的 Nginx 路径并重载 Nginx，然后返回服务端卡片，点击「导入证书」或「替换证书」，选择下载的 `deepnotifier-ca.pem`。
 4. 点击「重新认证」。Token 认证时填写任意非空 Token；账密模式填写任意非空账号和密码。
-5. 确认状态变为「已连接」，且页面显示 `demo-device`、`demo-user` 和 `Demo User`。
+5. 确认状态变为「已连接」，且页面显示随机生成的 `dev_...` 设备 ID，以及 `demo-user` 和 `Demo User`。
 6. 调用 Demo 的 `/push`：
 
 ```bash
@@ -798,7 +845,7 @@ curl -X POST http://127.0.0.1:3931/push \
 正式上线前至少完成：
 
 - 使用 HTTPS/WSS，校验 API Token、Basic 凭据和每个 WebSocket 连接的设备 token；不要信任客户端提交的用户身份。
-- 使用安全随机数生成并散列存储 token，支持过期、撤销和设备注销；不要把密码写入日志。
+- 使用安全随机数生成并散列存储 token，支持过期、撤销和设备注销；支持 `api_token_rotation` 时，在到期前签发新 Token，等待客户端保存确认，并在宽限期后吊销旧 Token；不要把密码或 Token 写入日志。
 - 按用户/设备保存连接与离线事件，实现 `events` 补拉、唯一事件 ID 和去重；`ack` 可用于送达统计，主动打开/关闭回执可用于停止重复提醒。
 - 实现 25 秒心跳及超时清理，并检查 Nginx 等反向代理的 WebSocket Upgrade 和读取超时配置。
 - 限制请求体和消息大小，为 `/push` 或内部投递入口增加鉴权、授权与限流。
@@ -816,7 +863,7 @@ curl -X POST http://127.0.0.1:3931/push \
 
 ## 配置存储
 
-所有配置保存在系统应用配置目录中：
+主要配置和持久化数据保存在系统应用配置目录中：
 
 - **Windows**: `%APPDATA%/com.deepnotifier.app/`
 - **macOS**: `~/Library/Application Support/com.deepnotifier.app/`
@@ -826,8 +873,11 @@ curl -X POST http://127.0.0.1:3931/push \
 
 | 文件 | 格式 | 内容 |
 |------|------|------|
-| `config.toml` | TOML | 所有应用设置 |
-| `todos.json` | JSON | 待办事项列表 |
+| `config.toml` | TOML | 应用设置 |
+| `history.json` | JSON | 通知历史 |
+| `todos.json` | JSON | 待办事项列表及番茄数 |
+
+每个任务独立的番茄钟参数另行保存在 WebView `localStorage` 的 `deepnotifier_todo_timer_configs` 键中。
 
 ---
 
@@ -836,7 +886,7 @@ curl -X POST http://127.0.0.1:3931/push \
 | 操作 | 说明 |
 |------|------|
 | 点击关闭按钮 ✕ | 隐藏到托盘 |
-| 双击托盘图标 | 显示主窗口 |
+| 托盘菜单 →「显示 deepNotifier」 | 显示主窗口 |
 
 ---
 

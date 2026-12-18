@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/najiejune/deepNotifier/main/gen/schemas/desktop-schema.json",
   "productName": "deepNotifier",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "identifier": "com.deepnotifier.app",
   "build": {
     "beforeDevCommand": "npm run dev",

@@ -11,39 +11,44 @@ const win = getCurrentWindow();
 
 const modeCfgMap = {
   dnd:      { dot: "bg-red",            icon: BellOff },
+  scheduled: { dot: "bg-red",           icon: BellOff },
   standard: { dot: "bg-emerald-400",     icon: Bell },
+  popup:    { dot: "bg-emerald-400",     icon: Bell },
   sound:    { dot: "bg-amber-400",       icon: Volume2 },
   marquee:  { dot: "bg-cyan",            icon: Monitor },
+  off:      { dot: "bg-white/40",        icon: BellOff },
 } as const;
 
 type Mode = keyof typeof modeCfgMap;
 
 const modeLabels: Record<Mode, keyof ReturnType<typeof import("@/i18n").useI18n>["titlebar"]> = {
   dnd:      "dnd",
+  scheduled: "modeScheduled",
   standard: "modeStandard",
+  popup:    "modePopup",
   sound:    "modeSound",
   marquee:  "modeMarquee",
+  off:      "modeOff",
 };
 
 export function TitleBar() {
-  const { dndActive, toggle } = useDnd();
+  const { effectiveDnd, scheduledDnd, toggle } = useDnd();
   const { config } = useConfig();
   const t = useI18n();
   const navigate = useNavigate();
 
-  // Compute mode — runtime DND status OR persisted DND config
-  const effectiveDnd = dndActive || config.dnd.enabled;
-
   let mode: Mode;
   if (effectiveDnd) {
-    mode = "dnd";
+    mode = scheduledDnd ? "scheduled" : "dnd";
   } else {
+    const p = config.notification.tray_enabled;
     const s = config.notification.sound_enabled;
     const m = config.notification.marquee_enabled;
-    if (s && m) mode = "standard";
-    else if (s) mode = "sound";
-    else if (m) mode = "marquee";
-    else mode = "dnd"; // both off = effective DND
+    if (p && !s && !m) mode = "popup";
+    else if (!p && s && !m) mode = "sound";
+    else if (!p && !s && m) mode = "marquee";
+    else if (!p && !s && !m) mode = "off";
+    else mode = "standard";
   }
 
   const { dot, icon: Icon } = modeCfgMap[mode];
@@ -73,7 +78,7 @@ export function TitleBar() {
           onClick={toggle}
           className={cn(
             "flex items-center gap-1.5 px-2 py-0.5 rounded-sm text-[11px] font-medium transition-all duration-200",
-            mode === "dnd"
+            effectiveDnd
               ? "bg-red/30 text-white border border-red/30"
               : "text-white/70 hover:text-white hover:bg-white/10",
           )}

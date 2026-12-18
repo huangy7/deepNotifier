@@ -325,6 +325,7 @@ export interface NotificationEvent {
   type?: string;
   title: string;
   tag?: string;
+  tags?: string[];
   description?: string;
   body: string;
   severity: Severity;

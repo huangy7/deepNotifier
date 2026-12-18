@@ -75,6 +75,20 @@ fn optional_string(payload: &Value, field: &str) -> Option<String> {
         .map(String::from)
 }
 
+fn optional_string_array(payload: &Value, field: &str) -> Option<Vec<String>> {
+    payload.get(field).and_then(|value| {
+        value.as_array().map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(String::from)
+                .collect()
+        })
+    })
+}
+
 fn parse_styles(payload: &Value) -> Option<NotificationDisplayStyles> {
     payload
         .get("styles")
@@ -182,6 +196,7 @@ pub fn parse_custom_event(
             .or_else(|| optional_string(payload, "notification_type")),
         title,
         tag: optional_string(payload, "tag"),
+        tags: optional_string_array(payload, "tags"),
         description: optional_string(payload, "description"),
         body,
         severity,
@@ -260,6 +275,7 @@ mod tests {
                 "type": "agent_hook",
                 "title": "Agent Hook completed",
                 "tag": "Agent Hook",
+                "tags": ["backend", "production", " production ", ""],
                 "description": "Automation completed successfully.",
                 "body": "Node analysis finished.",
                 "url": "https://example.com/tasks/HK-0824",
@@ -274,6 +290,14 @@ mod tests {
         );
         assert_eq!(event.notification_type.as_deref(), Some("agent_hook"));
         assert_eq!(event.tag.as_deref(), Some("Agent Hook"));
+        assert_eq!(
+            event.tags,
+            Some(vec![
+                "backend".into(),
+                "production".into(),
+                "production".into()
+            ])
+        );
         assert_eq!(
             event.description.as_deref(),
             Some("Automation completed successfully.")
@@ -298,6 +322,7 @@ mod tests {
         assert_eq!(empty.body, "");
         assert_eq!(empty.notification_type, None);
         assert_eq!(empty.tag, None);
+        assert_eq!(empty.tags, None);
         assert_eq!(empty.description, None);
         assert_eq!(empty.url, None);
         assert_eq!(empty.styles, None);

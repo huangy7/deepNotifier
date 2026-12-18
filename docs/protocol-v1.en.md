@@ -4,8 +4,8 @@ This is the integration contract between deepNotifier desktop/mobile clients and
 
 ## 1. Conventions and channel
 
-- Every JSON message contains `"v": 1`.
-- Timestamps use RFC 3339 with a timezone offset.
+- Every WSS JSON message contains the numeric field `"v": 1`; provider data-message values use the encoding required by the channel, as shown in Section 9.
+- Event timestamps and time fields such as `occurred_at` use RFC 3339 with a timezone offset; heartbeat `ts` is a Unix timestamp in seconds.
 - Server URLs must use `wss://`; cleartext `ws://` is rejected. Private CAs can be imported per server.
 - The WebSocket endpoint is `wss://<server>/api/v1/ws`.
 - The upgrade handshake may use HTTP 101/401/403/429/500. After the upgrade, business results use JSON messages.
@@ -110,6 +110,39 @@ Success:
 
 `user` is optional. Registration authenticates and binds the **current connection**, then enters the normal `hello` flow without reconnecting. `ws_token` is saved for future reconnections.
 
+### 3.4 Periodic API token rotation
+
+To avoid forcing reauthentication whenever a long-lived `api_token` expires, peers supporting the `api_token_rotation` capability can rotate the user-level token over an already bound connection. This capability affects only `api_token`; `device_id`, `ws_token`, and the current connection remain unchanged.
+
+1. Both peers advertise `api_token_rotation` in `hello.capabilities`; rotation is enabled only when both support it.
+2. Before the old token expires, the server proactively sends `api_token_rotated`. The server owns the rotation schedule, so the client does not need to guess when to request a replacement.
+3. The new token is valid immediately. The old token remains valid for `old_token_grace_seconds` to cover concurrent requests and brief disconnects.
+4. The client validates the message and **persists the new token before sending the ACK**. Tokens must not be logged.
+5. The server records the ACK as confirmation of the rotation. The old token becomes invalid when the grace period ends.
+
+Server push:
+
+```json
+{
+  "v": 1,
+  "type": "api_token_rotated",
+  "rotation_id": "rot_550e8400-e29b-41d4-a716-446655440000",
+  "api_token": "dnp_new...",
+  "expires_at": "2026-12-18T18:00:00+08:00",
+  "old_token_grace_seconds": 30
+}
+```
+
+Client acknowledgement:
+
+```json
+{ "v": 1, "type": "api_token_rotation_ack", "rotation_id": "rot_550e8400-e29b-41d4-a716-446655440000" }
+```
+
+`rotation_id` uniquely identifies the rotation, and the ACK does not contain the new token. Duplicate rotation messages are idempotent and may be acknowledged again. `expires_at` is the new token's RFC 3339 expiration time. Empty tokens or rotation IDs, invalid timestamps, and already expired tokens must not replace local credentials or receive an ACK. Subsequent authentication or registration uses the latest saved `api_token`.
+
+Legacy peers without this capability retain the existing expiration and reauthentication flow without disconnecting. This additive extension remains protocol v1.
+
 ## 4. Reconnection, heartbeat, and catch-up
 
 ### 4.1 Reconnect a registered device
@@ -126,7 +159,7 @@ The server validates the token and sends `hello` first:
   "type": "hello",
   "server_time": "2026-12-10T12:00:00+08:00",
   "missed_events": 2,
-  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+  "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"]
 }
 ```
 
@@ -137,8 +170,8 @@ The client answers:
   "v": 1,
   "type": "hello",
   "platform": "windows",
-  "app_version": "0.1.0",
-  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+  "app_version": "X.Y.Z",
+  "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"]
 }
 ```
 
@@ -182,7 +215,7 @@ Clients deduplicate by `event.id`. Servers should persist events before delivery
 
 ## 5. Notifications and feedback
 
-The `type`, `title`, `tag`, `description`, `body`, and `url` display fields are all optional. See [Notification Display Fields](user-guide.md#notification-display-fields) in the user guide.
+The `type`, `title`, `tag`, `tags`, `description`, `body`, and `url` display fields are all optional. See [Notification Display Fields](user-guide.md#notification-display-fields) in the user guide.
 
 The server sends a notification over the device-bound WSS connection:
 
@@ -197,6 +230,7 @@ The server sends a notification over the device-bound WSS connection:
     "type": "pull_request",
     "title": "PR #42 opened",
     "tag": "GitHub",
+    "tags": ["code-review", "backend"],
     "description": "A new pull request is ready for review.",
     "body": "feat: add mobile support",
     "severity": "Info",
@@ -210,7 +244,16 @@ The server sends a notification over the device-bound WSS connection:
 }
 ```
 
-`source` is `GitHub`, `GitLab`, `Bitbucket`, `Custom`, `Poll`, `Timer`, `Pomodoro`, `System`, or `Hook`. `severity` is `Info`, `Warning`, or `Critical`. `raw_payload` is always null on WSS.
+Source variants without payloads are strings: `GitHub`, `GitLab`, `Bitbucket`, `Custom`, `Timer`, `Pomodoro`, and `System`. `Poll` and `Hook` carry context fields and use externally tagged objects:
+
+```json
+{ "Poll": { "endpoint_name": "Team alerts" } }
+{ "Hook": { "cli_name": "Kimi Code" } }
+```
+
+`severity` is `Info`, `Warning`, or `Critical`. `raw_payload` is always null on WSS.
+
+`tag` is the backward-compatible single-label field, while `tags` is the optional full multi-label array. New clients display `tag` first followed by `tags`, ignoring empty strings and duplicates. Legacy clients ignore `tags` and continue to display only `tag`. New servers should populate both the first `tag` and the complete `tags` array to serve both generations. This additive extension does not change the protocol version.
 
 Expired events are stored and may update todos, but produce no popup, sound, marquee, or system alert. Catch-up events already opened or closed on the current device are stored without another alert.
 
@@ -391,6 +434,12 @@ sequenceDiagram
     Server-->>App: hello (server_time, missed_events, capabilities)
     App-->>Server: hello (platform, app_version, capabilities)
 
+    opt Both peers support api_token_rotation
+        Server-->>App: api_token_rotated (rotation_id, new api_token, expires_at, old-token grace)
+        App->>App: Validate and persist the new api_token
+        App-->>Server: api_token_rotation_ack (rotation_id)
+    end
+
     opt missed_events > 0
         App->>Server: catch_up (request_id, device_id, since)
         Server-->>App: events (same request_id, chronological, at most 200)
@@ -446,4 +495,4 @@ curl -X POST localhost:3930/push \
   -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info","expires_at":"2027-01-01T12:00:00+08:00"}'
 ```
 
-The Rust demo uses in-memory devices and events and covers authentication, registration, current-connection binding, catch-up, notifications, feedback, and expiration. It does not implement production persistence or real FCM/APNs/domestic-provider cloud credentials. Other language examples are under `docs/examples/remote-server/` and are intended only for local integration.
+The Rust demo uses in-memory devices and events and covers authentication, registration, current-connection binding, catch-up, notifications, feedback, expiration, and periodic API token rotation. Rotation defaults to every 300 seconds; set `DEMO_API_TOKEN_ROTATE_SECS` to change it, use `0` to disable it, or use `1` to observe `api_token_rotated` and its ACK quickly. It does not implement production persistence or real FCM/APNs/domestic-provider cloud credentials. Other language examples under `docs/examples/remote-server/` retain the basic local-integration flow.

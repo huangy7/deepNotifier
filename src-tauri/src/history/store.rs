@@ -132,6 +132,7 @@ mod tests {
             notification_type: None,
             title: format!("Notification {id}"),
             tag: None,
+            tags: None,
             description: None,
             body: "Body".into(),
             severity: Severity::Info,

@@ -10,11 +10,12 @@
 |------|------|
 | **Webhook** | 接收 GitHub / GitLab / Bitbucket / 自定义 webhook 事件 |
 | **Poll** | 定时轮询 HTTP 端点，解析 JSON 通知 |
+| **远程 WSS 订阅** | 主动连接自建告警服务端，支持多服务端、认证注册、断线补拉和 API Token 轮换 |
 | **Agent Hook** | 向 AI 编程 Agent（Claude Code、Codex、Kimi Code 等）注入 hook，接收任务完成、通知、审批超时提醒 |
 | **通知** | 声音、应用内弹窗（Bitbucket 风格）、滚动字幕 |
 | **勿扰模式** | 定时 DND 计划，按周重复，静音通知 |
 | **番茄钟** | 番茄工作法 + 待办任务，支持远程拉取/推送 |
-| **滚动字幕** | 多显示器支持，弹幕式多轨道（最多 3 条，可配置），多通知排队轮播、Critical 抢占，5 种预设主题，自定义颜色/字体/图标 |
+| **滚动字幕** | 多显示器支持，弹幕式多轨道（最多 3 条，可配置），多通知排队轮播、Critical 抢占，15 种预设主题，自定义颜色/字体 |
 
 ## 环境要求
 
@@ -60,6 +61,18 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 定时 GET/POST 指定端点，解析响应中的 JSON 通知。支持自定义请求头、请求体、轮询间隔和超时时间。
 
+### 远程 WebSocket 订阅
+
+deepNotifier 主动连接你自行部署的告警服务端，通过 WSS 接收实时通知，并在断线重连后补拉离线事件。支持：
+
+- 多服务端独立配置、连接状态和凭证管理
+- API Token 或用户名/密码认证、设备注册与注销
+- 通知去重、断线补拉、过期控制和打开/关闭回执
+- `api_token_rotation`：服务端定期签发新 API Token，客户端保存后确认，当前连接和 `ws_token` 不变
+- 私有 CA 证书导入；所有业务连接强制使用 HTTPS/WSS
+
+在 **设置 → 通知订阅 → 远程 WebSocket 订阅** 中添加 `wss://` 服务根地址（无需追加 `/api/v1/ws`），再按服务端要求完成 Token 或账密认证。完整消息格式见 [客户端—服务端协议 v1](docs/protocol-v1.md)，本地联调步骤见 [使用指南](docs/user-guide.zh-CN.md#远程-websocket-订阅)。
+
 ### Agent Hook
 
 向 AI 编程 Agent、WorkBuddy 桌面版及 Google Antigravity（Claude Code、Codex、OpenCode、Gemini CLI、Antigravity、Kiro、CodeBuddy、WorkBuddy、Qoder、Kimi Code、DeepSeek Harness）注入 hook，让它们的事件变成通知。在 **设置 → Agent Hook** 的「Agent 接入」中按工具安装或使用「安装所选」，在「Agent 提醒」中配置通知行为。
@@ -76,9 +89,9 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 | 方式 | 说明 |
 |------|------|
-| **声音** | 内置 ping / chime 音效，支持导入自定义音频 |
-| **弹窗通知** | 应用内 Bitbucket 风格弹窗卡片，显示在工作区角落（不遮挡任务栏），半透明（复用滚动字幕透明度），纯 SVG 等级图标，多条排队显示 |
-| **滚动字幕** | 屏幕顶部/底部滚动条，弹幕式多轨道（1~3 条可配，默认 2 条），多通知排队轮播、Critical 抢占，多显示器同步，5 种预设主题 |
+| **声音** | 4 个合成音 + 8 个内置 Klaudio WAV 音效，支持导入自定义音频 |
+| **弹窗通知** | 应用内 Bitbucket 风格弹窗卡片，显示在工作区角落（不遮挡任务栏），与滚动字幕共享透明度设置（最低不透明度 0.8），纯 SVG 等级图标，最多同时显示 4 张、排队 20 条 |
+| **滚动字幕** | 屏幕顶部/底部滚动条，弹幕式多轨道（1~3 条可配，默认 2 条），多通知排队轮播、Critical 抢占，多显示器同步，15 种预设主题 |
 
 **弹窗时长可按告警等级分别配置**（设置 → 通知）：
 
@@ -104,17 +117,27 @@ curl -X POST http://localhost:3927/webhook/custom \
 
 ### 滚动字幕
 
-5 种预设主题：
+15 种预设主题：
 
 | 主题 | 风格 |
 |------|------|
-| **Poster** | 深色底 + 红色字，Impact 字体 |
-| **Anime** | 紫色底 + 金色字，趣味字体 |
-| **Business** | 深蓝底 + 白字，衬线字体 |
-| **Kawaii** | 粉色底 + 品红字，手写字体 |
-| **Transparent** | 透明底 + 白字，极简 |
+| **霓虹赛博** | 深色底 + 青色字，Noto Sans |
+| **温柔奶油** | 奶油色底 + 棕色字，Noto Serif |
+| **极简高级** | 深色底 + 米白字，Noto Sans |
+| **游戏竞技** | 深蓝底 + 荧光绿字 |
+| **国风雅致** | 墨绿底 + 金色字，Noto Serif / 楷体 |
+| **活力多彩** | 紫色底 + 白字，ZCOOL 字体 |
+| **复古像素** | 深蓝底 + 米色字，JetBrains Mono |
+| **未来玻璃** | 半透明蓝底 + 浅色字 |
+| **报纸拼贴** | 报纸色底 + 深色字，Noto Serif |
+| **森系手绘** | 灰绿底 + 深绿字，Georgia / 楷体 |
+| **金属工业** | 金属灰底 + 深色字，Impact |
+| **梦幻星空** | 星空蓝底 + 米色字，Noto Serif |
+| **水墨山水** | 宣纸色底 + 墨色字，Noto Serif / 楷体 |
+| **雅韵青绿** | 青绿底 + 深绿字，Noto Serif / 楷体 |
+| **月影花窗** | 深蓝底 + 深色字，Noto Serif / 楷体 |
 
-可自定义：位置（顶部/底部）、轨道数、速度、高度、字号、字体、前置/后置图标、背景色、文字色、背景透明度、显示时长。
+可自定义：位置（顶部/底部）、轨道数、速度、高度、字号、字体、背景色、文字色、背景透明度、显示时长。
 
 ## 构建打包
 
@@ -132,7 +155,7 @@ npm run tauri build -- --bundles none
 npm run tauri build -- --bundles msi
 ```
 
-产物路径：`src-tauri/target/release/bundle/`
+产物路径：`target/release/bundle/`
 
 | 平台 | 产物 |
 |------|------|
@@ -140,8 +163,19 @@ npm run tauri build -- --bundles msi
 | macOS | `.dmg` / `.app` |
 | Linux | `.deb` / `.rpm` / `.AppImage` |
 
+## 移动端（Android / iOS）
+
+Tauri 2 移动客户端连接用户自行部署的告警服务端，前台通过 WebSocket 接收通知，回到前台后自动重连并补拉。后台或杀进程后的投递需要按桥接模板另行集成 FCM/APNs 或厂商推送 SDK，并配置服务端推送凭据。
+
+移动端保留告警接收、系统通知、通知历史、待办任务、手动勿扰和 Android 语音播报；不提供番茄钟、滚动字幕、弹窗卡片和 Agent Hook 管理等桌面功能。
+
+- **协议**: [docs/protocol-v1.md](docs/protocol-v1.md)
+- **本地 Demo**: `cargo run -p dn-core --example demo_server`
+- **推送桥接模板**: [src-tauri/mobile-bridge/README.md](src-tauri/mobile-bridge/README.md)（执行 `tauri android/ios init` 后按说明集成）
+
 ## 技术栈
 
 - **前端**: React 19 + TypeScript + Vite 6 + Tailwind CSS 4
 - **后端**: Rust + Tauri 2 + axum + tokio
+- **共享模型与协议**: `crates/dn-core`
 - **插件**: tauri-plugin-notification, tauri-plugin-shell, tauri-plugin-dialog

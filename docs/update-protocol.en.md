@@ -31,7 +31,7 @@ Accept: application/json
 Example:
 
 ```http
-GET /api/v1/apps/deep-notifier/updates/windows/x86_64/0.1.0
+GET /api/v1/apps/deep-notifier/updates/windows/x86_64/{current_version}
 ```
 
 - `app_id`: application identifier, such as `deep-notifier`.
@@ -50,10 +50,10 @@ Cache-Control: no-store
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "{version}",
   "notes": "Added application updates and bug fixes",
   "pub_date": "2026-12-14T02:00:00Z",
-  "url": "https://update.example.com/api/v1/apps/deep-notifier/releases/0.2.0/windows/x86_64/deepNotifier_0.2.0_x64-setup.exe",
+  "url": "https://update.example.com/api/v1/apps/deep-notifier/releases/{version}/windows/x86_64/deepNotifier_{version}_x64-setup.exe",
   "signature": "Complete contents of the installer's .sig file"
 }
 ```
@@ -71,7 +71,7 @@ Return `204` with no body when the client is current or no installer is publishe
 - `429 Too Many Requests`: rate limit exceeded.
 - `500 Internal Server Error`: server failure.
 
-Network errors and non-204 error statuses are check failures, not “no update”.
+`200` and `204` are successful responses. Network errors and error statuses such as `400`, `404`, `429`, and `500` are check failures, not “no update”.
 
 ## Installer download
 
@@ -99,7 +99,7 @@ For local builds, save the private key as `deploy.local/updater-private.key`. `b
 Sign the installer:
 
 ```bash
-npx tauri signer sign deepNotifier_0.2.0_x64-setup.exe \
+npx tauri signer sign deepNotifier_{version}_x64-setup.exe \
   --private-key-path updater-private.key
 ```
 

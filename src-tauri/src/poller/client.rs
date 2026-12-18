@@ -55,6 +55,7 @@ pub fn parse_response(endpoint: &PollEndpoint, status: u16, body: &str) -> PollR
             notification_type: None,
             title: format!("Poll: {}", endpoint.name),
             tag: None,
+            tags: None,
             description: None,
             body: format!("Status: {} | Hash: {:016x}", status, content_hash),
             severity: Severity::Info,

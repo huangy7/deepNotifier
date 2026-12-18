@@ -9,6 +9,7 @@ fn sample_event() -> NotificationEvent {
         notification_type: None,
         title: "PR #42 opened".into(),
         tag: None,
+        tags: None,
         description: None,
         body: "feat: mobile".into(),
         severity: Severity::Warning,
@@ -28,6 +29,7 @@ fn optional_display_fields_roundtrip_and_default_when_missing() {
     let mut event = sample_event();
     event.notification_type = Some("agent_hook".into());
     event.tag = Some("Agent Hook".into());
+    event.tags = Some(vec!["backend".into(), "production".into()]);
     event.description = Some("Automation completed.".into());
     event.styles = Some(NotificationDisplayStyles {
         title: Some(NotificationFieldStyle {
@@ -41,6 +43,10 @@ fn optional_display_fields_roundtrip_and_default_when_missing() {
     let restored: NotificationEvent = serde_json::from_str(&json).unwrap();
     assert_eq!(restored.notification_type.as_deref(), Some("agent_hook"));
     assert_eq!(restored.tag.as_deref(), Some("Agent Hook"));
+    assert_eq!(
+        restored.tags,
+        Some(vec!["backend".into(), "production".into()])
+    );
     assert_eq!(
         restored.description.as_deref(),
         Some("Automation completed.")
@@ -63,6 +69,7 @@ fn optional_display_fields_roundtrip_and_default_when_missing() {
     assert_eq!(restored.body, "");
     assert_eq!(restored.notification_type, None);
     assert_eq!(restored.tag, None);
+    assert_eq!(restored.tags, None);
     assert_eq!(restored.description, None);
     assert_eq!(restored.styles, None);
 
@@ -351,5 +358,48 @@ fn severity_serialization_is_pascal_case() {
     assert_eq!(
         serde_json::to_string(&NotificationSource::GitLab).unwrap(),
         "\"GitLab\""
+    );
+}
+
+#[test]
+fn api_token_rotation_roundtrip_and_capability() {
+    assert!(CLIENT_CAPABILITIES.contains(&CAP_API_TOKEN_ROTATION));
+
+    let rotated = ServerMessage::ApiTokenRotated {
+        v: 1,
+        rotation_id: "rot-1".into(),
+        api_token: "dnp_new".into(),
+        expires_at: "2026-12-18T18:00:00+08:00".into(),
+        old_token_grace_seconds: 30,
+    };
+    let encoded = serde_json::to_value(rotated).unwrap();
+    assert_eq!(
+        encoded,
+        serde_json::json!({
+            "v": 1,
+            "type": "api_token_rotated",
+            "rotation_id": "rot-1",
+            "api_token": "dnp_new",
+            "expires_at": "2026-12-18T18:00:00+08:00",
+            "old_token_grace_seconds": 30
+        })
+    );
+    let decoded: ServerMessage = serde_json::from_value(encoded).unwrap();
+    assert!(matches!(
+        decoded,
+        ServerMessage::ApiTokenRotated { rotation_id, .. } if rotation_id == "rot-1"
+    ));
+
+    let ack = ClientMessage::ApiTokenRotationAck {
+        v: 1,
+        rotation_id: "rot-1".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(ack).unwrap(),
+        serde_json::json!({
+            "v": 1,
+            "type": "api_token_rotation_ack",
+            "rotation_id": "rot-1"
+        })
     );
 }

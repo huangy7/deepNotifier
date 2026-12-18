@@ -333,7 +333,6 @@ pub fn run() {
                 config_dir: config_dir.clone(),
                 notification_tx: tx,
                 notification_rx: Arc::new(RwLock::new(Some(rx))),
-                dnd_active: Arc::new(RwLock::new(false)),
                 history: Arc::new(RwLock::new(notification_history)),
                 timer_state: Arc::new(RwLock::new(timer::engine::TimerState::default())),
                 timer_cancel: Arc::new(RwLock::new(None)),

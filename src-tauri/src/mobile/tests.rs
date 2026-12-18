@@ -476,7 +476,6 @@ fn test_state(config_dir: &std::path::PathBuf) -> AppState {
         config_dir: config_dir.to_path_buf(),
         notification_tx,
         notification_rx: Arc::new(RwLock::new(Some(notification_rx))),
-        dnd_active: Arc::new(RwLock::new(false)),
         history: Arc::new(RwLock::new(NotificationHistory::load(config_dir, 100))),
         timer_state: Arc::new(RwLock::new(TimerState::default())),
         timer_cancel: Arc::new(RwLock::new(None)),
@@ -540,6 +539,7 @@ fn remote_event(id: &str) -> NotificationEvent {
         notification_type: None,
         title: format!("Remote {id}"),
         tag: None,
+        tags: None,
         description: None,
         body: "Body".into(),
         severity: Severity::Info,
@@ -1439,7 +1439,10 @@ async fn socks5_handshake_connects_to_ipv4_target() {
         let mut port = [0u8; 2];
         stream.read_exact(&mut port).await.unwrap();
         assert_eq!(u16::from_be_bytes(port), 2444);
-        stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.unwrap();
+        stream
+            .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+            .await
+            .unwrap();
         let mut probe = [0u8; 4];
         stream.read_exact(&mut probe).await.unwrap();
         assert_eq!(&probe, b"ping");
@@ -1488,8 +1491,16 @@ async fn http_proxy_connect_tunnel_succeeds() {
 
 #[test]
 fn proxy_helpers_handle_no_proxy_credentials_and_ipv6() {
-    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "localhost", 443));
-    assert!(no_proxy_matches("localhost,127.0.0.1,.internal", "api.internal", 443));
+    assert!(no_proxy_matches(
+        "localhost,127.0.0.1,.internal",
+        "localhost",
+        443
+    ));
+    assert!(no_proxy_matches(
+        "localhost,127.0.0.1,.internal",
+        "api.internal",
+        443
+    ));
     assert!(no_proxy_matches("[::1],localhost", "::1", 443));
     assert!(!no_proxy_matches("localhost,.internal", "example.com", 443));
     assert!(no_proxy_matches("example.com:8443", "example.com", 8443));
@@ -1497,10 +1508,7 @@ fn proxy_helpers_handle_no_proxy_credentials_and_ipv6() {
     assert!(no_proxy_matches("[::1]:8443", "::1", 8443));
     assert!(!no_proxy_matches("[::1]:8443", "::1", 443));
 
-    let env = HashMap::from([
-        ("HTTPS_PROXY", ""),
-        ("ALL_PROXY", "socks5://proxy:1080"),
-    ]);
+    let env = HashMap::from([("HTTPS_PROXY", ""), ("ALL_PROXY", "socks5://proxy:1080")]);
     assert_eq!(
         select_env_value(&["HTTPS_PROXY", "ALL_PROXY"], |key| {
             env.get(key).map(|value| value.to_string())
@@ -1538,7 +1546,10 @@ async fn socks5_username_password_auth_succeeds() {
         let mut head = [0u8; 10];
         stream.read_exact(&mut head).await.unwrap();
         assert_eq!(&head[..4], &[5, 1, 0, 1]);
-        stream.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0]).await.unwrap();
+        stream
+            .write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 0])
+            .await
+            .unwrap();
     });
 
     let mut client = TcpStream::connect(addr).await.unwrap();
@@ -1581,4 +1592,45 @@ async fn http_proxy_connect_sends_basic_auth_for_ipv6_host() {
         .await
         .unwrap();
     server.await.unwrap();
+}
+
+#[tokio::test]
+async fn api_token_rotation_updates_only_target_server_and_persists() {
+    let config_dir = std::env::current_dir()
+        .unwrap()
+        .join("target/test-temp")
+        .join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir_all(&config_dir).unwrap();
+    let state = test_state(&config_dir);
+    state.config.write().await.server.endpoints = vec![
+        crate::config::schema::ServerEndpoint {
+            id: "one".into(),
+            api_token: "old-one".into(),
+            ws_token: "ws-one".into(),
+            ..Default::default()
+        },
+        crate::config::schema::ServerEndpoint {
+            id: "two".into(),
+            api_token: "old-two".into(),
+            ws_token: "ws-two".into(),
+            ..Default::default()
+        },
+    ];
+
+    apply_api_token_rotation(&state, "one", "new-one".into())
+        .await
+        .unwrap();
+
+    let config = state.config.read().await;
+    assert_eq!(config.server.endpoints[0].api_token, "new-one");
+    assert_eq!(config.server.endpoints[0].ws_token, "ws-one");
+    assert_eq!(config.server.endpoints[1].api_token, "old-two");
+    assert_eq!(config.server.endpoints[1].ws_token, "ws-two");
+    drop(config);
+
+    let persisted: AppConfig =
+        toml::from_str(&std::fs::read_to_string(config_dir.join("config.toml")).unwrap()).unwrap();
+    assert_eq!(persisted.server.endpoints[0].api_token, "new-one");
+    assert_eq!(persisted.server.endpoints[1].api_token, "old-two");
+    std::fs::remove_dir_all(config_dir).ok();
 }

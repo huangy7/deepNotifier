@@ -83,7 +83,6 @@ fn notification_channels(
 
 pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
     let rx = state.notification_rx.clone();
-    let dnd_active = state.dnd_active.clone();
     let history = state.history.clone();
     #[cfg(any(desktop, target_os = "android"))]
     let config = state.config.clone();
@@ -101,7 +100,7 @@ pub fn start(app_handle: tauri::AppHandle, state: crate::state::AppState) {
             while let Some(mut event) = rx.recv().await {
                 #[cfg(any(desktop, target_os = "android"))]
                 let cfg = config.read().await;
-                let dnd = *dnd_active.read().await;
+                let dnd = crate::dnd::manager::is_effective(&cfg.dnd);
                 #[cfg(desktop)]
                 let popup_shown = !dnd
                     && !event.was_handled()
@@ -407,11 +406,19 @@ mod tests {
         assert!(cfg.hook.approval_timeout_popup_enabled);
     }
 
-    fn history_with_event(test: &str) -> (std::path::PathBuf, crate::history::store::NotificationHistory) {
-        let dir = std::env::temp_dir().join(format!(
-            "deepnotifier-dispatcher-{test}-{}",
-            uuid::Uuid::new_v4()
-        ));
+    fn history_with_event(
+        test: &str,
+    ) -> (
+        std::path::PathBuf,
+        crate::history::store::NotificationHistory,
+    ) {
+        let dir = std::env::current_dir()
+            .unwrap()
+            .join("target/test-temp")
+            .join(format!(
+                "deepnotifier-dispatcher-{test}-{}",
+                uuid::Uuid::new_v4()
+            ));
         std::fs::create_dir_all(&dir).unwrap();
         let mut history = crate::history::store::NotificationHistory::load(&dir, 10);
         let event = NotificationEvent {
@@ -421,6 +428,7 @@ mod tests {
             notification_type: None,
             title: "title".into(),
             tag: None,
+            tags: None,
             description: None,
             body: "body".into(),
             severity: Severity::Info,

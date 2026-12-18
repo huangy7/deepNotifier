@@ -31,7 +31,7 @@ Accept: application/json
 示例：
 
 ```http
-GET /api/v1/apps/deep-notifier/updates/windows/x86_64/0.1.0
+GET /api/v1/apps/deep-notifier/updates/windows/x86_64/{current_version}
 ```
 
 - `app_id`：应用标识，例如 `deep-notifier`。
@@ -50,10 +50,10 @@ Cache-Control: no-store
 
 ```json
 {
-  "version": "0.2.0",
+  "version": "{version}",
   "notes": "新增检查更新功能，修复若干问题",
   "pub_date": "2026-12-14T02:00:00Z",
-  "url": "https://update.example.com/api/v1/apps/deep-notifier/releases/0.2.0/windows/x86_64/deepNotifier_0.2.0_x64-setup.exe",
+  "url": "https://update.example.com/api/v1/apps/deep-notifier/releases/{version}/windows/x86_64/deepNotifier_{version}_x64-setup.exe",
   "signature": "安装包对应 .sig 文件的完整文本"
 }
 ```
@@ -71,7 +71,7 @@ Cache-Control: no-store
 - `429 Too Many Requests`：请求过于频繁。
 - `500 Internal Server Error`：服务端异常。
 
-除 `204` 外，网络错误和这些异常均应视为检查失败。
+`200` 和 `204` 是正常响应；网络错误以及 `400`、`404`、`429`、`500` 等异常状态均应视为检查失败。
 
 ## 下载安装包
 
@@ -99,7 +99,7 @@ npx tauri signer generate -w updater-private.key --ci
 构建安装包后签名：
 
 ```bash
-npx tauri signer sign deepNotifier_0.2.0_x64-setup.exe \
+npx tauri signer sign deepNotifier_{version}_x64-setup.exe \
   --private-key-path updater-private.key
 ```
 

@@ -34,9 +34,12 @@ export const translations = {
     },
     titlebar: {
       dnd: "DND",
+      modeScheduled: "Scheduled DND",
       modeStandard: "Standard",
+      modePopup: "Popup",
       modeSound: "Sound",
       modeMarquee: "Marquee",
+      modeOff: "Alerts Off",
     },
     dashboard: {
       title: "Notification Center",
@@ -55,6 +58,7 @@ export const translations = {
       stop: "Stop",
       reset: "Reset",
       dndActive: "DND Active",
+      dndScheduled: "Scheduled DND",
       dndOff: "DND Off",
     },
     history: {
@@ -555,9 +559,12 @@ export const translations = {
     },
     titlebar: {
       dnd: "勿扰",
+      modeScheduled: "定时勿扰",
       modeStandard: "标准",
+      modePopup: "弹窗",
       modeSound: "响铃",
       modeMarquee: "字幕",
+      modeOff: "提醒关闭",
     },
     dashboard: {
       title: "通知中心",
@@ -575,6 +582,7 @@ export const translations = {
       stop: "停止",
       reset: "重置",
       dndActive: "勿扰开启",
+      dndScheduled: "定时勿扰中",
       dndOff: "勿扰关闭",
     },
     history: {

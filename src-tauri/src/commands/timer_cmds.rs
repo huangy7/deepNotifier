@@ -180,6 +180,7 @@ fn spawn_timer_tick(
                 notification_type: None,
                 title: change.title,
                 tag: None,
+                tags: None,
                 description: None,
                 body: change.body,
                 severity: Severity::Warning,

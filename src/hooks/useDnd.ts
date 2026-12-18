@@ -1,19 +1,37 @@
 import { useState, useEffect, useCallback } from "react";
 import { api, onEvent } from "@/lib/tauri";
+import { useConfig } from "@/hooks/useConfig";
 
 export function useDnd() {
-  const [dndActive, setDndActive] = useState(false);
+  const { config, reload } = useConfig();
+  const [effectiveDnd, setEffectiveDnd] = useState(false);
+
+  const refresh = useCallback(async () => {
+    setEffectiveDnd(await api.getDndStatus());
+  }, []);
 
   useEffect(() => {
-    api.getDndStatus().then(setDndActive);
-    const unlisten = onEvent<boolean>("dnd-changed", setDndActive);
+    void refresh().catch(() => {});
+    const timer = window.setInterval(() => void refresh().catch(() => {}), 60_000);
+    return () => window.clearInterval(timer);
+  }, [refresh, config.dnd]);
+
+  useEffect(() => {
+    const unlisten = onEvent<boolean>("dnd-changed", (active) => {
+      setEffectiveDnd(active);
+      void reload();
+    });
     return () => { unlisten.then((fn) => fn()); };
-  }, []);
+  }, [reload]);
 
   const toggle = useCallback(async () => {
-    const newState = await api.toggleDnd();
-    setDndActive(newState);
-  }, []);
+    setEffectiveDnd(await api.toggleDnd());
+    await reload();
+  }, [reload]);
 
-  return { dndActive, toggle };
+  return {
+    effectiveDnd,
+    scheduledDnd: effectiveDnd && !config.dnd.enabled,
+    toggle,
+  };
 }

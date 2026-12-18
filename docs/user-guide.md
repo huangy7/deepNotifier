@@ -63,7 +63,7 @@ The home page shows recent notifications in reverse chronological order. New not
 - **Search**: search notification titles and content
 - **Filters**: filter by severity, source, or date range
 - **Clear Notifications**: delete notifications older than 7, 30, 90, or a custom number of days, or clear all history; the confirmation shows the exact cutoff time and the result reports the deleted count
-- **Popup state**: notifications that actually displayed a desktop popup start as **Popup not clicked**. Opening the details from either the popup or Notification Center changes the state to **Viewed** in real time and sends an `opened` receipt. “Viewed” means the notification was actively opened, not that the full content was read
+- **Popup state**: notifications that actually displayed a desktop popup start as **Popup not clicked**. Opening the details from either the popup or Notification Center changes the state to **Viewed** in real time and sends an `opened` receipt. Notifications that never displayed a popup also become **Viewed** after their details are opened. “Viewed” means the notification was actively opened, not that the full content was read
 
 ---
 
@@ -138,10 +138,12 @@ Periodically fetches data from specified HTTP endpoints, detects changes via con
 4. Fill in the endpoint details:
    - **Endpoint Name**: a recognizable name
    - **URL**: the API address
-   - **Interval (seconds)**: polling frequency
+   - **Interval (minutes)**: polling frequency; converted to seconds when saved
+   - **Timeout (seconds)**: per-request timeout, defaulting to 30 seconds
    - **Request Method**: GET or POST
    - **Request Headers**: custom HTTP headers
    - **POST Body**: request payload (for POST method)
+   - **Endpoint toggle**: enable or disable each endpoint independently
 
 ### Method 3: Agent Hook (AI Coding Assistants)
 
@@ -220,10 +222,10 @@ Configure under **Settings → Notification Alerts**, using the **Popup Notifica
 
 Plays a sound when a notification arrives.
 
-- **Sound file**: 4 built-in sounds — ping, chime, bell, alarm
+- **Sound file**: 12 built-in sounds — 4 synthesized sounds (ping, chime, bell, alarm) and 8 Klaudio WAV files; custom audio import is also supported
 - **Volume**: 0% ~ 100%, shared by sound effects and voice announcements
 
-### Voice Announcements (TTS, Windows only)
+### Voice Announcements (TTS, Windows on desktop; see Mobile for Android)
 
 Reads the notification title and body aloud. This option is off by default, and the default engine is **Windows System TTS**.
 
@@ -246,10 +248,10 @@ When a notification arrives, a scrolling marquee bar appears at the top or botto
 
 When a notification arrives, an in-app Bitbucket-style popup card appears in the corner of the screen. Operating system native notifications (Windows Toast / macOS / Linux libnotify) are no longer used.
 
-- Light blue background (`#DEEBFF`), semi-transparent (the opacity reuses the marquee opacity setting)
+- Light blue background (`#DEEBFF`), sharing the marquee opacity setting with a minimum card opacity of 0.8 to preserve text contrast
 - Pure SVG severity icons: Info / Warning / Critical
 - Shown in the corner of the screen work area, without covering the taskbar
-- Multiple notifications are automatically queued and shown in turn; click the body for full details or ✕ to close manually
+- Up to 4 cards are visible at once, with up to 20 more notifications queued; click the body for full details or ✕ to close manually
 
 Popup display duration is configured per severity level (**Settings → Notification Alerts → Popup Notifications**):
 
@@ -294,28 +296,37 @@ Go to **Settings → Notification Alerts → Scrolling Subtitle**:
 | Setting | Description | Default |
 |---------|-------------|---------|
 | Preview | Live preview of the marquee effect when enabled | Off |
-| Presets | 5 one-click styles | — |
+| Presets | 15 one-click styles | — |
 | Position | Top or bottom of the screen | Top |
 | Duration | Seconds each message displays on each track | 30 |
 | Tracks | Maximum number of marquee messages scrolling simultaneously (1~3); idle tracks take no screen space | 2 |
 | Speed | Scrolling speed | 100 |
-| Height | Height of a single track (pixels); total bar height = height × current number of notifications | 40 |
-| Font | 9 Chinese/English fonts available | System Sans |
+| Height | Height of a single track (pixels); total bar height = height × current number of notifications | 52 |
+| Font | 10 Chinese/English fonts available | Noto Sans SC |
 | Font Size | Text size (pixels) | 16 |
-| Prefix/Suffix Icons | Emoji decorations before and after the text | — |
-| Background Color | Supports transparency (enter `transparent`) | `#1e3a5f` |
-| Text Color | — | `#ffffff` |
-| Background Opacity | 0% ~ 100%; larger values make the background more transparent while the text stays opaque; 100% means a fully transparent background | 10% |
+| Background Color | Supports transparency (enter `transparent`) | `#090a0d` |
+| Text Color | — | `#f5f5f2` |
+| Background Opacity | 0% ~ 100%; larger values make the background more transparent while the text stays opaque; 100% means a fully transparent background | 24% |
 
 ### Presets
 
 | Preset | Style |
 |--------|-------|
-| Poster | Dark background + red text + Impact font |
-| Anime & Games | Purple background + gold text + ZCOOL font |
-| Business | Deep blue background + white text + Noto Serif |
-| Cute | Pink background + magenta text + Comic Sans |
-| Minimal Transparent | Transparent background + white text + Noto Sans |
+| Neon Cyber | Dark background + cyan text + Noto Sans |
+| Soft Cream | Cream background + brown text + Noto Serif |
+| Minimal Premium | Dark background + off-white text + Noto Sans |
+| Game Arena | Deep blue background + neon green text |
+| Chinese Elegance | Dark green background + gold text + Noto Serif / KaiTi |
+| Vibrant Pop | Purple background + white text + ZCOOL KuaiLe |
+| Retro Pixel | Deep blue background + cream text + JetBrains Mono |
+| Future Glass | Translucent blue background + light text |
+| Newspaper Collage | Newspaper background + dark text + Noto Serif |
+| Botanical Sketch | Muted green background + dark green text + Georgia / KaiTi |
+| Industrial Metal | Metallic gray background + dark text + Impact |
+| Dreamy Starlight | Starry blue background + cream text + Noto Serif |
+| Ink Wash Landscape | Rice-paper background + ink text + Noto Serif / KaiTi |
+| Azure Mountains | Azure background + dark green text + Noto Serif / KaiTi |
+| Moonlit Lattice | Deep blue background + dark text + Noto Serif / KaiTi |
 
 Modifying any parameter of a preset counts as a custom style.
 
@@ -409,20 +420,49 @@ On upgrade, legacy todo polling endpoints are migrated to Notification Polling a
 
 ## Notification Display Fields
 
-This section defines the display fields (v1) that notification sources use when submitting events to deepNotifier. Custom webhooks, WSS notifications, and mobile push messages share the same fields.
+This section first lists every `NotificationEvent` field, then identifies the fields actually presented in the notification detail view. Custom webhooks, WSS notifications, and mobile push messages share these display fields.
 
-### 1. Principles
+### 1. Complete NotificationEvent fields
+
+The table describes the complete event structure. “Required on WSS” applies to remote `notification.event` objects; custom webhooks let the client fill in the corresponding metadata.
+
+| Field | JSON type | Required on WSS | Detail presentation or internal use |
+|-------|-----------|-----------------|-------------------------------------|
+| `id` | string | Yes | Not displayed directly; used for deduplication, ACKs, and open/close feedback |
+| `source` | string or object | Yes | Displays the source; `Poll` and `Hook` use objects with context fields |
+| `event_type` | string | Yes | Not displayed directly; drives internal routing for Hooks, todos, and other events |
+| `type` | string or null | No | Displays the type badge and styles the bell icon at the top left of the detail view |
+| `title` | string or null | No | Displays the title; falls back to `tag`, `type`, or a localized “Notification” label |
+| `tag` | string or null | No | Displays the first label badge beside the title and preserves single-label compatibility |
+| `tags` | string[] or null | No | Displays all labels after `tag`, ignoring empty strings and duplicates; all labels share the `styles.tag` palette |
+| `description` | string or null | No | Displays a summary above the body |
+| `body` | string or null | No | Displays the full body with line breaks and selectable text |
+| `severity` | string | Yes | Displays priority and its style: `Info`, `Warning`, or `Critical` |
+| `timestamp` | string (RFC 3339) | Yes | Displays the notification time |
+| `raw_payload` | any JSON or null | No | Not displayed; retains the original custom-webhook JSON and is always `null` on WSS |
+| `url` | string or null | No | Displays the “Proceed” button when present |
+| `styles` | object or null | No | Sets colors for `type`, `title`, `tag`, `description`, and `body` |
+| `pid` | number or null | No | Not displayed; retains source-process information |
+| `todo` | object or null | No | Drives todo ingestion and updates rather than a generic detail field |
+| `expires_at` | string (RFC 3339) or null | No | Controls reminders after expiration; not displayed directly |
+| `device_state` | object or null | No | Controls popup/viewed state and duplicate-reminder suppression |
+
+A `todo` can contain `id`, `text`, `due_date`, and `completed`. `device_state` can contain `opened_at`, `closed_at`, and `popup_shown`: `popup_shown` controls the “Popup not clicked” badge, while `opened_at` changes it to “Viewed”.
+
+### 2. Notification detail rules
 
 - Payloads are JSON.
-- `type`, `title`, `tag`, `description`, `body`, and `url` are **all optional**. They may be omitted or set to `null`; empty strings are treated as absent.
-- Clients must not reject a notification because any of these fields is missing.
-- Field names use lowercase snake_case; all six fields in this version are single words.
+- `type`, `title`, `tag`, `tags`, `description`, `body`, and `url` are **all optional display fields**. They may be omitted or set to `null`; empty strings are treated as absent.
+- Clients must not reject a notification because any of these display fields is missing.
+- `source` is source metadata rather than an optional display field: custom webhooks default it to `Custom`, while WSS `notification.event` objects must provide it.
+- Field names use lowercase snake_case; all seven display fields in this version are single words. `tag` preserves single-label compatibility, while `tags` provides the complete multi-label array.
 - Unknown fields do not prevent ingestion. The original custom-webhook JSON remains available in `raw_payload`.
 
-### 2. Fields
+#### 2.1 Fields
 
 | Field | JSON type | Required | Meaning and presentation |
 |-------|-----------|----------|--------------------------|
+| `source` | string or object | Channel-dependent | Source metadata. Custom webhooks default it to `Custom`; WSS events require it. `Poll` and `Hook` use `{ "Poll": { "endpoint_name": "..." } }` and `{ "Hook": { "cli_name": "..." } }` respectively |
 | `type` | string | No | Display classification such as `agent_hook`, `deployment`, or `security_alert`; it does not drive internal event routing |
 | `title` | string | No | Notification title. If absent, the client falls back to `tag`, `type`, or a localized “Notification” label |
 | `tag` | string | No | Short label such as `Agent Hook` or `Production`, displayed as a badge beside the title |
@@ -430,9 +470,11 @@ This section defines the display fields (v1) that notification sources use when 
 | `body` | string | No | Multiline notification content. Use `\n` for line breaks; the client preserves them and allows text selection |
 | `url` | string | No | Destination link. When present, the client displays a “Proceed” button; otherwise the button is hidden |
 
+`source` is independent of `tag` / `tags`. Only `Poll` and `Hook` use objects because they carry endpoint or Agent names; other sources use simple strings. Do not duplicate source information in labels.
+
 Absolute `https://` URLs are recommended. Sources should submit only trusted links and avoid credentials, tokens, or other secrets in URLs.
 
-#### 2.1 Field display colors
+#### 2.2 Field display colors
 
 The optional `styles` object lets a source set foreground and control-background colors independently for `type`, `title`, `tag`, `description`, and `body`:
 
@@ -461,7 +503,7 @@ Each field style has two optional properties:
 - `url` has no color configuration. The client always renders the proceed button with its built-in theme and ignores and drops `styles.url` during parsing, including for historical events.
 - Sources are responsible for sufficient foreground/background contrast. Invalid CSS colors may be ignored by the client.
 
-#### 2.2 Agent Hook default palette
+#### 2.3 Agent Hook default palette
 
 Agent Hooks ingested through `/hook/cli` automatically receive `type: "agent_hook"`, `tag: "Agent Hook"`, and the following palette. Existing hooks require no script changes or reinstallation:
 
@@ -479,9 +521,11 @@ Defaults are merged per field and per color property. An Agent's explicit `type`
 
 ```json
 {
+  "source": "Custom",
   "type": "agent_hook",
   "title": "Agent Hook automation completed",
   "tag": "Agent Hook",
+  "tags": ["automation", "production"],
   "description": "The external Agent Hook rule completed task analysis and state transitions.",
   "body": "Execution details:\n- Source: external Agent Hook trigger (#HK-0824)\n- Flow: triggered → analyzed → updated → completed\n- Result: Success\n\nExecution log:\n[10:42:00] Callback received\n[10:42:05] Node analysis started\n[10:42:12] State updated to Success",
   "url": "https://example.com/tasks/HK-0824"
@@ -497,7 +541,7 @@ A partial payload is valid:
 }
 ```
 
-An empty object also conforms to the display-field protocol:
+An empty object also conforms to the **display-field protocol**, but it is not a complete WSS `NotificationEvent`. WSS events still require metadata including `id`, `source`, `event_type`, `severity`, and `timestamp`:
 
 ```json
 {}
@@ -549,7 +593,7 @@ Do not replace Hook or todo routing through `event_type` with the display-only `
 
 ### 6. Metadata and graceful degradation
 
-The following metadata remains available for presentation and scheduling, outside the six display fields:
+The following metadata remains available for presentation and scheduling, outside the seven display fields:
 
 - `source`: notification source.
 - `severity`: `Info`, `Warning`, and `Critical`, mapped to low, medium, and high priority styles.
@@ -582,7 +626,7 @@ The mobile client uses bottom navigation and a simplified settings hierarchy. De
 
 ### How It Works
 
-The mobile app actively connects to an alert server you run yourself (protocol: see [protocol-v1.md](protocol-v1.md)):
+The mobile app actively connects to an alert server you run yourself (protocol: see [protocol-v1.en.md](protocol-v1.en.md)):
 
 - **Foreground**: alerts arrive in real time over WebSocket
 - **Background**: the operating system may suspend the app and its WebSocket. The standard mobile build currently requires returning to the foreground to reconnect and catch up.
@@ -636,7 +680,7 @@ The URL and CA are validated first. If the address already exists, the terminal 
 
 | File | Purpose |
 |------|---------|
-| `deepnotifier-ca.pem` | Private root CA trusted by the client; download and keep it, then import it manually into a server when needed |
+| `deepnotifier-ca.pem` | Private root CA trusted by the client; download and keep it, then import it manually into the corresponding server entry in deepNotifier when needed |
 | `deepnotifier-server.pem` | Server certificate for the server or a TLS reverse proxy such as Nginx |
 | `deepnotifier-server-key.pem` | Matching private key; deploy only on the server and keep it secret |
 
@@ -652,6 +696,7 @@ Credential recovery is automatic where possible. After a WebSocket handshake 401
 |---------|-------------|---------|
 | `auth_required` / `authenticate` | Required | Advertise and complete token or username/password authentication over WSS |
 | `register_device` / `device_registered` | Required | Register on the same WSS, issue `ws_token`, and bind the current connection |
+| `api_token_rotated` / `api_token_rotation_ack` | Recommended | Rotate the user-level `api_token`; the client persists it before acknowledging, while the connection and `ws_token` stay unchanged |
 | `catch_up` / `events` | Required in production | Return at most 200 events in chronological order with optional per-device interaction state |
 | `unregister_device` / `operation_succeeded` | Recommended | Client-initiated device unregistration |
 | `update_push_token` / `operation_succeeded` | For native push | Update an FCM or domestic-vendor token with its `push_provider` |
@@ -660,7 +705,7 @@ Credential recovery is automatic where possible. After a WebSocket handshake 401
 | `GET /healthz` | Deployment only | Optional infrastructure health check, not a WSS business message |
 | `POST /push` | Demo only | Simulate a business event; not part of the formal client protocol |
 
-Every protocol JSON message contains `"v": 1`; timestamps use RFC 3339 with a timezone. `request_id` correlates requests and responses, while errors use `error.code` and `retryable`. The API token is user-level credentials, while `ws_token` is device-level credentials; do not interchange them.
+Every WSS protocol JSON message contains the numeric field `"v": 1`; event and other time fields use RFC 3339 with a timezone, while heartbeat `ts` is a Unix timestamp in seconds. `request_id` correlates requests and responses, while errors use `error.code` and `retryable`. The API token is user-level credentials, while `ws_token` is device-level credentials; do not interchange them.
 
 #### 3. Initial authentication and device registration
 
@@ -701,6 +746,8 @@ Example success response:
 
 The `user` object is optional. Errors use `error.code`, a redacted `message`, and `retryable`, not business REST status codes. A server should persist the device-user relationship and issue unguessable, revocable WebSocket tokens.
 
+When both peers advertise `api_token_rotation` in `hello.capabilities`, the server can send `api_token_rotated` before the old token expires. The app validates and saves the new token before returning `api_token_rotation_ack`, then uses the latest token for future authentication. The current WSS and `ws_token` remain unchanged. The old token stays valid only for the server-specified grace period. Legacy peers retain the original reauthentication flow. See [Client-Server Protocol v1](protocol-v1.en.md) for the complete fields.
+
 #### 4. Open the live channel and push notifications
 
 The current WSS connection is bound after registration. The saved `ws_token` is used only for subsequent reconnections:
@@ -712,7 +759,7 @@ wss://alert.example.com/api/v1/ws?token=wst_4b8c...
 After validating the token, the server must send `hello` first:
 
 ```json
-{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration"] }
+{ "v": 1, "type": "hello", "server_time": "2026-08-01T12:00:00+08:00", "missed_events": 0, "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"] }
 ```
 
 The client answers with its own `hello` and `capabilities`. Only extensions supported by both sides are enabled; omission means a legacy peer with no extension support. The server then sends `{ "v": 1, "type": "ping", "ts": 1700000000 }` every 25 seconds; the client returns `pong` with the same `ts`. The server may disconnect after two unanswered heartbeats.
@@ -747,7 +794,7 @@ The repository includes **Rust, Go, Node.js, Python, Java, C#, C++, and C** vers
 
 On desktop, open **Settings → Subscriptions → Remote WebSocket Subscription → Server Implementation Examples** to switch languages and copy the complete source (this entry is not available on mobile).
 
-> **Demo limitations**: examples listen on `0.0.0.0:3930` by default, accept any non-empty token/basic credentials and WebSocket token, use a fixed device ID, and broadcast to every connection. The Rust demo also provides in-memory catch-up, capability negotiation, interaction feedback and expiry; other language demos retain the basic push flow. None implements real user verification, device/event persistence, FCM/APNs or TLS. Do not expose them unchanged to the public internet. `/push` is only a test entry point; production delivery should be called internally by your authenticated business service.
+> **Demo limitations**: examples listen on `0.0.0.0:3930` by default and accept any non-empty API token/basic credentials. Registration generates a random device ID and `ws_token`; subsequent reconnections validate an issued `ws_token`. Notifications are broadcast to every registered connection for simple local integration. The Rust demo also provides in-memory catch-up, capability negotiation, interaction feedback, expiry, and periodic API token rotation (every 300 seconds by default; configure `DEMO_API_TOKEN_ROTATE_SECS`, or set it to `0` to disable rotation); other language demos retain the basic push flow. None implements real user verification, device/event persistence, FCM/APNs or TLS. Do not expose them unchanged to the public internet. `/push` is only a test entry point; production delivery should be called internally by your authenticated business service.
 
 #### 6. Local integration and push test
 
@@ -780,7 +827,7 @@ Then in deepNotifier:
 2. Enter the computer IP in the independent **Self-Signed Certificate Tool**, generate a bundle, and download all three files. The tool does not configure any server automatically.
 3. Place the downloaded server certificate and private key at the Nginx paths above and reload Nginx. Return to the server card, click **Import Certificate** or **Replace Certificate**, and select the downloaded `deepnotifier-ca.pem`.
 4. Click **Reauthenticate**. Enter any non-empty token, or any non-empty username and password in basic mode.
-5. Confirm that the state becomes **Online** and the page shows `demo-device`, `demo-user`, and `Demo User`.
+5. Confirm that the state becomes **Online** and the page shows a generated `dev_...` device ID, plus `demo-user` and `Demo User`.
 6. Call the demo `/push` endpoint:
 
 ```bash
@@ -798,7 +845,7 @@ When `hello.missed_events` is greater than zero, the app sends `catch_up` on the
 Before production deployment, at minimum:
 
 - Use HTTPS/WSS and validate API tokens, Basic credentials, and every WebSocket device token. Never trust a user identity supplied by the client.
-- Generate tokens with a secure random source, store hashes, and support expiry, revocation and device unregistration. Never log passwords.
+- Generate tokens with a secure random source, store hashes, and support expiry, revocation and device unregistration. When supporting `api_token_rotation`, issue replacements before expiry, wait for the client to confirm persistence, and revoke old tokens after the grace period. Never log passwords or tokens.
 - Persist connections and offline events per user/device; implement event catch-up, unique IDs and deduplication. Use `ack` for delivery metrics and explicit open/close feedback to stop duplicate reminders.
 - Implement 25-second heartbeats and timeout cleanup. Configure WebSocket Upgrade and read timeouts on proxies such as Nginx.
 - Limit request/message sizes, and protect `/push` or internal delivery with authentication, authorization and rate limiting.
@@ -816,7 +863,7 @@ Update endpoints and the public key are embedded at build time and cannot be cha
 
 ## Configuration Storage
 
-All configuration is stored in the system application config directory:
+The main configuration and persistent data are stored in the system application config directory:
 
 - **Windows**: `%APPDATA%/com.deepnotifier.app/`
 - **macOS**: `~/Library/Application Support/com.deepnotifier.app/`
@@ -826,8 +873,11 @@ File descriptions:
 
 | File | Format | Content |
 |------|--------|---------|
-| `config.toml` | TOML | All application settings |
-| `todos.json` | JSON | Todo list |
+| `config.toml` | TOML | Application settings |
+| `history.json` | JSON | Notification history |
+| `todos.json` | JSON | Todo items and Pomodoro counts |
+
+Per-task Pomodoro parameters are stored separately in WebView `localStorage` under the `deepnotifier_todo_timer_configs` key.
 
 ---
 
@@ -836,7 +886,7 @@ File descriptions:
 | Action | Description |
 |--------|-------------|
 | Click the close button ✕ | Hide to tray |
-| Double-click the tray icon | Show the main window |
+| Tray menu → **Show deepNotifier** | Show the main window |
 
 ---
 

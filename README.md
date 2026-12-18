@@ -10,11 +10,12 @@ Notification daemon for developers. Built with Rust + Tauri 2.
 |--------|-------------|
 | **Webhook** | Receive GitHub / GitLab / Bitbucket / custom webhook events |
 | **Poll** | Periodically poll HTTP endpoints and parse JSON notifications |
+| **Remote WSS** | Connect to self-hosted alert servers with multiple endpoints, authentication, catch-up, and API token rotation |
 | **Agent Hook** | Inject hooks into AI coding Agents (Claude Code, Codex, Kimi Code, etc.) — get turn-finished, notification and approval-timeout alerts |
 | **Notifications** | Sound, in-app toast popup (Bitbucket style), scrolling marquee |
 | **Do Not Disturb** | Scheduled DND plans, weekly repeat, mutes notifications |
 | **Pomodoro** | Pomodoro timer + todo tasks, with remote pull/push sync |
-| **Marquee** | Multi-monitor support, danmaku-style multi-track (up to 3, configurable), queueing with Critical preemption, 5 preset themes, custom colors/fonts/icons |
+| **Marquee** | Multi-monitor support, danmaku-style multi-track (up to 3, configurable), queueing with Critical preemption, 15 preset themes, custom colors/fonts |
 
 ## Requirements
 
@@ -60,6 +61,18 @@ Configurable JSON paths (e.g. `repository.full_name`) and severity levels (Info 
 
 Periodically GET/POST an endpoint and parse JSON notifications from the response. Supports custom headers, request body, interval and timeout.
 
+### Remote WebSocket Subscription
+
+deepNotifier connects to an alert server that you deploy and receives live notifications over WSS, with catch-up after reconnecting. It supports:
+
+- Independent configuration, connection state, and credentials for multiple servers
+- API-token or username/password authentication, device registration, and unregistration
+- Notification deduplication, offline catch-up, expiration, and open/close feedback
+- `api_token_rotation`: the server periodically issues a replacement API token and the client acknowledges it after persistence, without changing the connection or `ws_token`
+- Private CA imports; HTTPS/WSS is required for all business connections
+
+Under **Settings → Notification Subscription → Remote WebSocket Subscription**, add a `wss://` server root URL (without appending `/api/v1/ws`) and complete the server's token or username/password flow. See the [Client-Server Protocol v1](docs/protocol-v1.en.md) for message formats and the [user guide](docs/user-guide.md#remote-websocket-subscription) for local integration steps.
+
 ### Agent Hook
 
 Injects hooks into AI coding Agents, WorkBuddy desktop and Google Antigravity (Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Kiro, CodeBuddy, WorkBuddy, Qoder, Kimi Code, DeepSeek Harness) so their events become notifications. Under **Settings → Agent Hook**, use **Agent Connections** to install hooks per tool or via **Install Selected**, and **Agent Alerts** to configure notification behavior.
@@ -76,9 +89,9 @@ Each event can independently toggle sound and marquee channels.
 
 | Channel | Description |
 |---------|-------------|
-| **Sound** | Built-in ping / chime sounds, custom audio import supported |
-| **Toast popup** | In-app Bitbucket-style toast card rendered at the corner of the work area (never covers the taskbar), semi-transparent (reuses the marquee opacity), pure SVG severity icons, queued display |
-| **Marquee** | Top/bottom scrolling bar, danmaku-style multi-track (1–3 tracks, default 2), queueing with Critical preemption, synced across monitors, 5 preset themes |
+| **Sound** | 4 synthesized sounds + 8 built-in Klaudio WAV files, with custom audio import |
+| **Toast popup** | In-app Bitbucket-style toast card rendered at the corner of the work area (never covers the taskbar), sharing the marquee opacity setting (minimum opacity 0.8), pure SVG severity icons, up to 4 visible cards and 20 queued |
+| **Marquee** | Top/bottom scrolling bar, danmaku-style multi-track (1–3 tracks, default 2), queueing with Critical preemption, synced across monitors, 15 preset themes |
 
 **Toast duration is configurable per severity** (Settings → Notification):
 
@@ -106,13 +119,23 @@ Set any of them to `0` to make that level **stay until manually dismissed**.
 
 | Theme | Style |
 |-------|-------|
-| **Poster** | Dark background + red text, Impact font |
-| **Anime** | Purple background + gold text, playful font |
-| **Business** | Deep blue background + white text, serif font |
-| **Kawaii** | Pink background + magenta text, handwriting font |
-| **Transparent** | Transparent background + white text, minimal |
+| **Neon Cyber** | Dark background + cyan text, Noto Sans |
+| **Soft Cream** | Cream background + brown text, Noto Serif |
+| **Minimal Premium** | Dark background + off-white text, Noto Sans |
+| **Game Arena** | Deep blue background + neon green text |
+| **Chinese Elegance** | Dark green background + gold text, Noto Serif / KaiTi |
+| **Vibrant Pop** | Purple background + white text, ZCOOL KuaiLe |
+| **Retro Pixel** | Deep blue background + cream text, JetBrains Mono |
+| **Future Glass** | Translucent blue background + light text |
+| **Newspaper Collage** | Newspaper background + dark text, Noto Serif |
+| **Botanical Sketch** | Muted green background + dark green text, Georgia / KaiTi |
+| **Industrial Metal** | Metallic gray background + dark text, Impact |
+| **Dreamy Starlight** | Starry blue background + cream text, Noto Serif |
+| **Ink Wash Landscape** | Rice-paper background + ink text, Noto Serif / KaiTi |
+| **Azure Mountains** | Azure background + dark green text, Noto Serif / KaiTi |
+| **Moonlit Lattice** | Deep blue background + dark text, Noto Serif / KaiTi |
 
-Customizable: position (top/bottom), track count, speed, height, font size, font family, prefix/suffix icons, background color, text color, background opacity, display duration.
+Customizable: position (top/bottom), track count, speed, height, font size, font family, background color, text color, background opacity, display duration.
 
 ## Build
 
@@ -130,7 +153,7 @@ npm run tauri build -- --bundles none
 npm run tauri build -- --bundles msi
 ```
 
-Artifacts: `src-tauri/target/release/bundle/`
+Artifacts: `target/release/bundle/`
 
 | Platform | Artifacts |
 |----------|-----------|
@@ -140,11 +163,13 @@ Artifacts: `src-tauri/target/release/bundle/`
 
 ## Mobile (Android / iOS)
 
-The Tauri 2 mobile client connects to an alert server (implemented separately) and receives notifications over **WebSocket (foreground) + FCM/APNs (background)**. Mobile keeps: alert delivery, OS notifications, notification history, Pomodoro/Todo/DND. Desktop-only features (marquee, toast window, Agent Hook) are excluded.
+The Tauri 2 mobile client connects to an alert server that you deploy. It receives notifications over WebSocket in the foreground and reconnects and catches up after returning to the foreground. Background or killed-process delivery requires separate FCM/APNs or vendor SDK integration using the bridge templates, plus server-side push credentials.
 
-- **Protocol**: [docs/protocol-v1.md](docs/protocol-v1.md) — the client-server contract for your alert server
+Mobile keeps alert delivery, OS notifications, notification history, todo tasks, manual DND, and Android voice announcements. Desktop features such as Pomodoro, marquee, toast windows, and Agent Hook management are excluded.
+
+- **Protocol**: [docs/protocol-v1.en.md](docs/protocol-v1.en.md) — the client-server contract for your alert server
 - **Demo server**: `cargo run -p dn-core --example demo_server` (local integration only)
-- **Push bridge templates**: [src-tauri/mobile-bridge/README.md](src-tauri/mobile-bridge/README.md) (install after `tauri android/ios init`)
+- **Push bridge templates**: [src-tauri/mobile-bridge/README.md](src-tauri/mobile-bridge/README.md) (integrate after `tauri android/ios init`)
 
 ## Tech Stack
 

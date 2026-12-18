@@ -16,15 +16,17 @@ use chrono::Local;
 use dn_core::{
     AuthCredentials, ClientMessage, NotificationDeviceState, NotificationEvent,
     NotificationFeedbackAction, RegisterDeviceResponse, ServerAuthMethod, ServerMessage, Severity,
-    TodoEvent, UserInfo, CLIENT_CAPABILITIES,
+    TodoEvent, UserInfo, CAP_API_TOKEN_ROTATION, CLIENT_CAPABILITIES,
 };
 use futures_util::{sink::SinkExt, stream::SplitSink, StreamExt};
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, Mutex};
 
 const DEFAULT_PORT: u16 = 3930;
 const PING_INTERVAL_SECS: u64 = 25;
+const DEFAULT_API_TOKEN_ROTATION_SECS: u64 = 300;
 
 #[derive(Clone, Default)]
 struct DeviceRecord {
@@ -40,6 +42,7 @@ struct AppState {
     events: Arc<Mutex<Vec<NotificationEvent>>>,
     devices: Arc<Mutex<HashMap<String, DeviceRecord>>>,
     auth_method: ServerAuthMethod,
+    api_token_rotation_secs: u64,
 }
 
 #[tokio::main]
@@ -54,12 +57,16 @@ async fn main() {
         events: Arc::new(Mutex::new(Vec::new())),
         devices: Arc::new(Mutex::new(HashMap::new())),
         auth_method,
+        api_token_rotation_secs: std::env::var("DEMO_API_TOKEN_ROTATE_SECS")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(DEFAULT_API_TOKEN_ROTATION_SECS),
     };
     let app = Router::new()
         .route("/api/v1/ws", get(ws_handler))
         .route("/push", post(push))
         .route("/healthz", get(|| async { "ok" }))
-        .with_state(state);
+        .with_state(state.clone());
     let port = std::env::var("DEMO_PORT")
         .ok()
         .and_then(|value| value.parse::<u16>().ok())
@@ -67,49 +74,69 @@ async fn main() {
     let addr = format!("0.0.0.0:{port}");
     println!("demo-server listening on {addr}");
     println!("demo: any non-empty token/basic credentials accepted");
+    println!(
+        "demo: API token rotation every {}s (0 disables)",
+        state.api_token_rotation_secs
+    );
     let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PushInput {
+    event_type: Option<String>,
+    #[serde(rename = "type")]
+    notification_type: Option<String>,
+    title: Option<String>,
+    tag: Option<String>,
+    tags: Option<Vec<String>>,
+    description: Option<String>,
+    body: Option<String>,
+    severity: Option<String>,
+    url: Option<String>,
+    todo: Option<String>,
+    expires_at: Option<String>,
+    styles: Option<String>,
+}
+
 async fn push(
     State(state): State<AppState>,
-    Json(input): Json<HashMap<String, String>>,
+    Json(input): Json<PushInput>,
 ) -> Result<Json<NotificationEvent>, StatusCode> {
     let event = NotificationEvent {
         id: uuid::Uuid::new_v4().to_string(),
         source: dn_core::NotificationSource::Custom,
-        event_type: input
-            .get("event_type")
-            .cloned()
-            .unwrap_or_else(|| "demo".into()),
-        notification_type: input.get("type").cloned(),
-        title: input.get("title").cloned().unwrap_or_default(),
-        tag: input.get("tag").cloned(),
-        description: input.get("description").cloned(),
-        body: input.get("body").cloned().unwrap_or_default(),
-        severity: match input.get("severity").map(String::as_str) {
+        event_type: input.event_type.unwrap_or_else(|| "demo".into()),
+        notification_type: input.notification_type,
+        title: input.title.unwrap_or_default(),
+        tag: input.tag,
+        tags: input.tags,
+        description: input.description,
+        body: input.body.unwrap_or_default(),
+        severity: match input.severity.as_deref() {
             Some("Warning") => Severity::Warning,
             Some("Critical") => Severity::Critical,
             _ => Severity::Info,
         },
         timestamp: Local::now(),
         raw_payload: None,
-        url: input.get("url").cloned(),
+        url: input.url,
         pid: None,
-        todo: input.get("todo").map(|text| TodoEvent {
+        todo: input.todo.map(|text| TodoEvent {
             id: text.clone(),
-            text: text.clone(),
+            text,
             due_date: String::new(),
             completed: None,
         }),
         expires_at: input
-            .get("expires_at")
-            .and_then(|value| chrono::DateTime::parse_from_rfc3339(value).ok())
+            .expires_at
+            .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
             .map(|value| value.with_timezone(&Local)),
         device_state: None,
         styles: input
-            .get("styles")
-            .and_then(|value| serde_json::from_str(value).ok()),
+            .styles
+            .and_then(|value| serde_json::from_str(&value).ok()),
     };
     state.events.lock().await.push(event.clone());
     let message = ServerMessage::Notification {
@@ -134,6 +161,7 @@ async fn ws_handler(
 struct Session {
     api_token: Option<String>,
     device_id: Option<String>,
+    supports_api_token_rotation: bool,
 }
 
 async fn send(
@@ -190,6 +218,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, ws_token: Option<Stri
     let mut session = Session {
         api_token: None,
         device_id: None,
+        supports_api_token_rotation: false,
     };
     if let Some(token) = ws_token.filter(|token| !token.is_empty()) {
         let devices = state.devices.lock().await;
@@ -218,6 +247,10 @@ async fn handle_socket(socket: WebSocket, state: AppState, ws_token: Option<Stri
     let mut events_rx = state.events_tx.subscribe();
     let mut ping_timer = tokio::time::interval(std::time::Duration::from_secs(PING_INTERVAL_SECS));
     ping_timer.tick().await;
+    let mut rotation_timer = tokio::time::interval(std::time::Duration::from_secs(
+        state.api_token_rotation_secs.max(1),
+    ));
+    rotation_timer.tick().await;
     loop {
         tokio::select! {
             event = events_rx.recv() => {
@@ -233,6 +266,23 @@ async fn handle_socket(socket: WebSocket, state: AppState, ws_token: Option<Stri
             _ = ping_timer.tick() => {
                 let message = ServerMessage::Ping { v: 1, ts: Local::now().timestamp() as u64 };
                 if send(&mut writer, message).await.is_err() { break; }
+            }
+            _ = rotation_timer.tick(), if state.api_token_rotation_secs > 0 => {
+                if session.device_id.is_some() && session.supports_api_token_rotation {
+                    let rotation_id = format!("rot_{}", uuid::Uuid::new_v4());
+                    let api_token = format!("dnp_{}", uuid::Uuid::new_v4());
+                    let expires_in_secs = state.api_token_rotation_secs.saturating_mul(2).max(60);
+                    let message = ServerMessage::ApiTokenRotated {
+                        v: 1,
+                        rotation_id: rotation_id.clone(),
+                        api_token: api_token.clone(),
+                        expires_at: (Local::now() + chrono::Duration::seconds(expires_in_secs as i64)).to_rfc3339(),
+                        old_token_grace_seconds: 30,
+                    };
+                    if send(&mut writer, message).await.is_err() { break; }
+                    session.api_token = Some(api_token);
+                    println!("issued API token rotation {rotation_id}");
+                }
             }
             item = reader.next() => {
                 let text = match item {
@@ -433,9 +483,17 @@ async fn handle_client_message(
         ClientMessage::Hello {
             platform,
             app_version,
+            capabilities,
             ..
         } => {
+            session.supports_api_token_rotation = capabilities
+                .iter()
+                .any(|capability| capability == CAP_API_TOKEN_ROTATION);
             println!("client hello: {platform:?} v{app_version}");
+            Ok(())
+        }
+        ClientMessage::ApiTokenRotationAck { rotation_id, .. } => {
+            println!("API token rotation acknowledged: {rotation_id}");
             Ok(())
         }
         ClientMessage::Pong { .. } => Ok(()),

@@ -191,6 +191,7 @@ pub fn parse_bitbucket_event(event_key: &str, payload: &Value) -> Option<Notific
         notification_type: None,
         title,
         tag: None,
+        tags: None,
         description: None,
         body,
         severity,

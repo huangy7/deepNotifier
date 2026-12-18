@@ -75,7 +75,6 @@ pub struct AppState {
     pub config_dir: PathBuf,
     pub notification_tx: tokio::sync::mpsc::Sender<NotificationEvent>,
     pub notification_rx: Arc<RwLock<Option<tokio::sync::mpsc::Receiver<NotificationEvent>>>>,
-    pub dnd_active: Arc<RwLock<bool>>,
     pub history: Arc<RwLock<NotificationHistory>>,
     pub timer_state: Arc<RwLock<TimerState>>,
     pub timer_cancel: Arc<RwLock<Option<tokio::sync::oneshot::Sender<()>>>>,

@@ -10,10 +10,12 @@ use serde::{Deserialize, Serialize};
 pub const CAP_NOTIFICATION_FEEDBACK: &str = "notification_feedback";
 pub const CAP_BACKFILL_STATE: &str = "backfill_state";
 pub const CAP_EXPIRATION: &str = "expiration";
+pub const CAP_API_TOKEN_ROTATION: &str = "api_token_rotation";
 pub const CLIENT_CAPABILITIES: &[&str] = &[
     CAP_NOTIFICATION_FEEDBACK,
     CAP_BACKFILL_STATE,
     CAP_EXPIRATION,
+    CAP_API_TOKEN_ROTATION,
 ];
 
 fn deserialize_optional_text<'de, D>(deserializer: D) -> Result<String, D::Error>
@@ -77,6 +79,8 @@ pub struct NotificationEvent {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "deserialize_optional_text")]

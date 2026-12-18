@@ -37,6 +37,8 @@ pub struct ToastItemView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tag: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     pub body: String,
     pub severity: Severity,
@@ -71,6 +73,7 @@ impl ToastItem {
                 .and_then(|event| event.notification_type.clone()),
             title: self.title.clone(),
             tag: self.event.as_ref().and_then(|event| event.tag.clone()),
+            tags: self.event.as_ref().and_then(|event| event.tags.clone()),
             description: self
                 .event
                 .as_ref()
@@ -859,6 +862,7 @@ mod tests {
             notification_type: None,
             title: "Full title".into(),
             tag: None,
+            tags: None,
             description: None,
             body: "First line\nSecond line".into(),
             severity: Severity::Info,

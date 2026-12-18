@@ -86,7 +86,7 @@ export function DashboardPage() {
   const t = useI18n();
   const { isMobile } = usePlatform();
   const { notifications, clear, clearBefore } = useNotifications(200);
-  const { dndActive, toggle } = useDnd();
+  const { effectiveDnd, scheduledDnd, toggle } = useDnd();
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState("");
   const [severityFilter, setSeverityFilter] = useState("all");
@@ -172,13 +172,13 @@ export function DashboardPage() {
               onClick={toggle}
               className={cn(
                 "flex items-center gap-2 rounded-sm border px-3 py-1.5 text-xs font-medium transition-all duration-200",
-                dndActive
+                effectiveDnd
                   ? "border-red/15 bg-red-dim text-red hover:bg-red/10"
                   : "border-border-subtle bg-white text-text-secondary shadow-sm hover:border-border-default",
               )}
             >
-              {dndActive ? <BellOff size={12} /> : <Bell size={12} />}
-              {dndActive ? t.dashboard.dndActive : t.dashboard.dndOff}
+              {effectiveDnd ? <BellOff size={12} /> : <Bell size={12} />}
+              {scheduledDnd ? t.dashboard.dndScheduled : effectiveDnd ? t.dashboard.dndActive : t.dashboard.dndOff}
             </button>
           )}
           <Button

@@ -1,6 +1,6 @@
 [package]
 name = "deep-notifier"
-version = "0.2.2"
+version = "0.2.3"
 description = "Notification daemon for vibe coding"
 authors = ["najiejune"]
 edition = "2021"

@@ -63,6 +63,7 @@ pub async fn cli_alert_preview(
         notification_type: None,
         title,
         tag: None,
+        tags: None,
         description: None,
         body,
         severity: Severity::Info,

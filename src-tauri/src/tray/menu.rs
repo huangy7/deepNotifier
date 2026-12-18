@@ -12,7 +12,7 @@ pub fn create_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     let labels = tray_labels(&language);
     let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
-    let dnd = MenuItem::with_id(app, "dnd", labels.dnd, false, None::<&str>)?;
+    let dnd = MenuItem::with_id(app, "dnd", labels.dnd, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&show, &dnd, &quit])?;
@@ -31,18 +31,17 @@ pub fn create_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             "dnd" => {
-                // Toggle DND state directly
                 if let Some(state) = app.try_state::<crate::state::AppState>() {
                     let state = state.inner().clone();
                     let handle = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
-                        let mut dnd = state.dnd_active.write().await;
-                        *dnd = !*dnd;
-                        let new_state = *dnd;
-                        drop(dnd);
-
-                        // Notify frontend of DND state change
-                        let _ = handle.emit("dnd-changed", new_state);
+                        let effective = {
+                            let mut config = state.config.write().await;
+                            config.dnd.enabled = !config.dnd.enabled;
+                            crate::config::persistence::save(&state.config_dir, &config);
+                            crate::dnd::manager::is_effective(&config.dnd)
+                        };
+                        let _ = handle.emit("dnd-changed", effective);
                     });
                 }
             }
@@ -81,7 +80,7 @@ fn tray_labels(language: &str) -> TrayLabels {
 pub fn rebuild_tray(app: &AppHandle, language: &str) -> Result<(), Box<dyn std::error::Error>> {
     let labels = tray_labels(language);
     let show = MenuItem::with_id(app, "show", labels.show, true, None::<&str>)?;
-    let dnd = MenuItem::with_id(app, "dnd", labels.dnd, false, None::<&str>)?;
+    let dnd = MenuItem::with_id(app, "dnd", labels.dnd, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", labels.quit, true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&show, &dnd, &quit])?;

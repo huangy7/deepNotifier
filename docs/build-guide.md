@@ -17,12 +17,13 @@ deepNotifier/
 │   │   ├── timer/          # Pomodoro timer components
 │   │   └── ui/             # Common UI (Button, Input, Select, Toggle)
 │   ├── hooks/              # React Hooks (useConfig, useTimer, useTodos, etc.)
-│   ├── pages/              # Pages (Dashboard, Pomodoro, Settings)
+│   ├── pages/              # Pages (Dashboard, Pomodoro, Todo, Settings)
 │   ├── i18n/               # Internationalization (zh / en)
 │   ├── lib/                # Utility functions (cn, tauri invoke)
 │   ├── types/              # TypeScript type definitions
 │   ├── marquee/            # Standalone marquee (scrolling ticker) window
-│   └── toast/              # Toast popup notification frontend components
+│   └── toast/              # Toast popup and detail window frontend components
+├── crates/dn-core/         # Shared notification models, protocol types and Rust demo
 ├── src-tauri/              # Rust backend (Tauri 2)
 │   ├── src/
 │   │   ├── lib.rs          # Tauri Builder + Plugin registration
@@ -34,11 +35,14 @@ deepNotifier/
 │   │   ├── notifier/       # Notification dispatch (sound, marquee, toast, dispatcher)
 │   │   ├── dnd/            # DND (Do Not Disturb) mode management
 │   │   ├── timer/          # Pomodoro timer engine
-│   │   ├── todo/           # Todo management (store, puller, server)
+│   │   ├── todo/           # Todo management (ingest, store, server)
 │   │   ├── history/        # Notification history
+│   │   ├── hook/           # Agent Hook discovery, injection and removal
+│   │   ├── mobile/         # Remote WSS, certificates and mobile connection management
 │   │   ├── tray/           # System tray
 │   │   ├── state.rs        # Global state
 │   │   └── error.rs        # Error types
+│   ├── mobile-bridge/      # FCM/APNs and vendor push bridge templates
 │   ├── Cargo.toml          # Rust dependencies
 │   ├── tauri.conf.json     # Tauri configuration
 │   ├── build.rs            # Tauri build script
@@ -123,9 +127,10 @@ Steps:
 1. `tsc -b` — TypeScript type checking, generates `tsconfig.tsbuildinfo`
 2. `vite build` — Rollup bundling, outputs to `dist/`
 
-The Vite build produces two entry artifacts:
+The Vite build produces three entry artifacts:
 - `dist/index.html` → main window
 - `dist/src/marquee/marquee.html` → marquee window
+- `dist/src/toast/toast.html` → toast popup and notification detail window
 
 ### Tauri Build (Full Packaging)
 
@@ -139,7 +144,7 @@ Execution flow:
 3. Embeds `dist/` into the Tauri WebView
 4. Generates platform installers according to the `bundle` configuration
 
-Output path: `src-tauri/target/release/bundle/`
+Output path: `target/release/bundle/`
 
 | Platform | Artifacts |
 |------|------|
@@ -171,8 +176,7 @@ Use a local `deploy.local` directory. The whole directory is excluded by `.gitig
 ```text
 deploy.local/
 ├── client.toml           # First-run client defaults
-├── updater.json          # Optional: build-time updater configuration
-├── updater.example.json  # Local example, not used by builds
+├── updater.json          # Optional: build-time updater configuration, shown below
 └── updater-private.key   # Optional: updater signing key used only during builds
 ```
 
@@ -188,7 +192,7 @@ build-release.bat deploy.local
 
 When the deployment directory contains `updater-private.key`, the script passes its path through Tauri's updater signing environment variables so the CLI signs updater artifacts during the build. External `TAURI_SIGNING_PRIVATE_KEY` or `TAURI_SIGNING_PRIVATE_KEY_PATH` configuration takes precedence. Provide the key password through `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
-`client.toml` is a **partial overlay**: omitted fields retain the program defaults. See `src-tauri/resources/default-config.example.toml` for all fields. It applies on first launch (when no `config.toml` exists) and when the user explicitly resets configuration; application upgrades do not overwrite existing settings. Invalid TOML fails the build.
+`client.toml` is a **partial overlay**: omitted fields retain the program defaults. See `src-tauri/resources/default-config.example.toml` for common examples and `src-tauri/src/config/schema.rs` for the complete structure. It applies on first launch (when no `config.toml` exists) and when the user explicitly resets configuration; application upgrades do not overwrite existing settings. Invalid TOML fails the build.
 
 `updater.json` uses the Tauri updater configuration format:
 
@@ -201,7 +205,7 @@ When the deployment directory contains `updater-private.key`, the script passes 
 }
 ```
 
-The build script validates this file, generates `target/deployment/tauri-updater.json`, and merges it with Tauri `--config`. Update endpoints and the public key come only from build configuration; they are not exposed in the client's editable `config.toml`. Rename `updater.example.json` to `updater.json` to activate it. See the [update protocol](update-protocol.en.md) for API responses and signing requirements.
+The build script validates this file, generates `target/deployment/tauri-updater.json`, and merges it with Tauri `--config`. Update endpoints and the public key come only from build configuration; they are not exposed in the client's editable `config.toml`. See the [update protocol](update-protocol.en.md) for API responses and signing requirements.
 
 Only HTTPS update endpoints are allowed by default. For HTTP on a trusted LAN or in a test environment, explicitly add this to `updater.json`; otherwise the build fails:
 
@@ -209,7 +213,7 @@ Only HTTPS update endpoints are allowed by default. For HTTP on a trusted LAN or
 "dangerousInsecureTransportProtocol": true
 ```
 
-HTTP exposes update responses and downloads in plaintext and is not recommended for production. The build script does not reject an empty `pubkey`, allowing local startup and API integration tests. However, Tauri still enforces signature verification after downloading an update: an empty public key cannot complete installation, and production releases require a valid public key and signatures.
+HTTP exposes update responses and downloads in plaintext and is not recommended for production. The build script does not reject an empty `pubkey`, but the app registers the updater plugin only when both the endpoints and public key are non-empty. An empty key is suitable for local builds without update support; testing the update-check API through the app also requires a valid public key. Tauri enforces signature verification after downloading an update, and production releases require a valid public key and signatures.
 
 The legacy standalone TOML argument remains supported:
 
@@ -249,15 +253,16 @@ rustup target add x86_64-unknown-linux-gnu
 npm run tauri build -- --target x86_64-unknown-linux-gnu
 ```
 
-Building a Windows target on macOS:
+Building a Windows GNU target on macOS:
 
 ```bash
-rustup target add x86_64-pc-windows-msvc
-# Requires the mingw-w64 cross-compilation toolchain
+rustup target add x86_64-pc-windows-gnu
+# MinGW matches windows-gnu; it cannot link a windows-msvc target
 brew install mingw-w64
+npm run tauri build -- --target x86_64-pc-windows-gnu --no-bundle
 ```
 
-> Cross-compilation may run into linker errors; building natively on each target platform is recommended.
+`x86_64-pc-windows-msvc` requires an MSVC-compatible linker and the Windows SDK. Cross-compilation can also run into dependency and packaging-tool limitations; building natively on each target platform is recommended.
 
 ## Mobile Build
 
@@ -268,7 +273,7 @@ The project supports Tauri 2 mobile (Android / iOS). The scaffolding is generate
 | Tool | Version |
 |------|---------|
 | JDK | 17 |
-| Android SDK | platform-tools, platforms;android-35, build-tools;35.0.0 |
+| Android SDK | platform-tools, platforms;android-36, build-tools;36.0.0 |
 | NDK | r27 |
 | Rust targets | 4 Android targets (below) |
 
@@ -300,7 +305,7 @@ Notes:
 
 - **The release APK is unsigned**; sign it before installing (a debug keystore + apksigner works):
   ```bash
-  $ANDROID_HOME/build-tools/35.0.0/apksigner sign --ks <keystore> <apk>
+  $ANDROID_HOME/build-tools/36.0.0/apksigner sign --ks <keystore> <apk>
   ```
 - **The release APK does not allow cleartext HTTP** (the debug build does). To connect to a LAN `http://` server, use the debug build or configure TLS on the server.
 
@@ -354,7 +359,7 @@ Notes:
 ```jsonc
 {
   "productName": "deepNotifier",
-  "version": "0.1.0",
+  "version": "X.Y.Z",
   "identifier": "com.deepnotifier.app",  // Bundle ID
   "build": {
     "beforeDevCommand": "npm run dev",     // Frontend start command in dev mode
@@ -403,7 +408,7 @@ Notes:
 
 - **Dev Server**: port `1420`, strict port
 - **Path alias**: `@` → `src/`
-- **Build entries**: dual entries — `index.html` (main window) + `src/marquee/marquee.html` (marquee window)
+- **Build entries**: three entries — `index.html` (main window) + `src/marquee/marquee.html` (marquee window) + `src/toast/toast.html` (toast and detail window)
 - **Plugins**: `@vitejs/plugin-react` + `@tailwindcss/vite`
 
 ### TypeScript Configuration (`tsconfig.json`)
@@ -455,7 +460,7 @@ Notes:
 
 ## Configuration and Data Storage
 
-All configuration and user data are stored in the system application config directory:
+The main configuration and persistent data are stored in the system application config directory:
 
 | Platform | Path |
 |------|------|
@@ -467,10 +472,13 @@ Files:
 
 | File | Format | Content |
 |------|------|------|
-| `config.toml` | TOML | All application settings |
-| `todos.json` | JSON | Todo item list |
-| `sounds/` | Directory | Imported custom audio files |
+| `config.toml` | TOML | Application settings |
+| `history.json` | JSON | Notification history |
+| `todos.json` | JSON | Todo items and Pomodoro counts |
+| `sounds/` | Directory | Built-in WAV files and imported custom audio |
 | `tts/kokoro-int8-multi-lang-v1_0/` | Directory | User-approved Kokoro Chinese-English INT8 offline package |
+
+Per-task Pomodoro parameters are stored separately in WebView `localStorage` under the `deepnotifier_todo_timer_configs` key.
 
 ## Release Process
 
@@ -483,8 +491,8 @@ Files:
 
 3. Commit and tag:
    ```bash
-   git add -A && git commit -m "release v0.1.0"
-   git tag v0.1.0
+   git add -A && git commit -m "release vX.Y.Z"
+   git tag vX.Y.Z
    git push origin main --tags
    ```
 
@@ -493,4 +501,4 @@ Files:
    npm run tauri build
    ```
 
-5. Upload the installers from `src-tauri/target/release/bundle/` to GitHub Releases
+5. Upload the installers from `target/release/bundle/` to GitHub Releases

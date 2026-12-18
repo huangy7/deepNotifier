@@ -1,8 +1,9 @@
 // Node.js 18+; dependency: ws
-// Run: npm install ws && node server.js
-const http = require("node:http");
-const { randomUUID } = require("node:crypto");
-const { WebSocketServer, WebSocket } = require("ws");
+// Standalone setup: npm init -y && npm pkg set type=module && npm install ws
+// Run: node server.js
+import http from "node:http";
+import { randomUUID } from "node:crypto";
+import { WebSocketServer, WebSocket } from "ws";
 
 const clients = new Map();
 const devices = new Map();

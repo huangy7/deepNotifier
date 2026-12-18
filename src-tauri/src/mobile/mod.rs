@@ -13,7 +13,7 @@ use dn_core::{
     AuthCredentials, AuthRequiredReason, ClientMessage, NotificationEvent,
     NotificationFeedbackAction, Platform, PushProvider, RegisterDeviceRequest,
     RegisterDeviceResponse, ServerAuthMethod, ServerMessage, UpdatePushTokenRequest,
-    CAP_NOTIFICATION_FEEDBACK, CLIENT_CAPABILITIES,
+    CAP_API_TOKEN_ROTATION, CAP_NOTIFICATION_FEEDBACK, CLIENT_CAPABILITIES,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Serialize;
@@ -390,6 +390,23 @@ async fn endpoint<R: tauri::Runtime>(
         .ok_or_else(|| "server configuration not found".to_string())
 }
 
+async fn apply_api_token_rotation(
+    state: &AppState,
+    server_id: &str,
+    api_token: String,
+) -> Result<(), String> {
+    let mut config = state.config.write().await;
+    let endpoint = config
+        .server
+        .endpoints
+        .iter_mut()
+        .find(|endpoint| endpoint.id == server_id)
+        .ok_or_else(|| "server configuration was removed".to_string())?;
+    endpoint.api_token = api_token;
+    persistence::save(&state.config_dir, &config);
+    Ok(())
+}
+
 async fn refresh_status<R: tauri::Runtime>(conn: &MobileConn<R>, endpoint: &ServerEndpoint) {
     let snapshot = {
         let mut statuses = conn.statuses.write().await;
@@ -469,35 +486,38 @@ fn select_env_value(keys: &[&str], lookup: impl Fn(&str) -> Option<String>) -> O
 
 fn no_proxy_matches(raw: &str, host: &str, port: u16) -> bool {
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
-    raw.split(',').map(str::trim).filter(|entry| !entry.is_empty()).any(|entry| {
-        let entry = entry.to_ascii_lowercase();
-        if entry == "*" {
-            return true;
-        }
-        let (entry_host, entry_port) = if let Some(rest) = entry.strip_prefix('[') {
-            let (host, after) = rest.split_once(']').unwrap_or((rest, ""));
-            let port = after.strip_prefix(':').and_then(|value| value.parse().ok());
-            (host, port)
-        } else if entry.matches(':').count() == 1 {
-            let (host, value) = entry.split_once(':').unwrap_or((&entry, ""));
-            let port = if value.is_empty() {
-                None
+    raw.split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let entry = entry.to_ascii_lowercase();
+            if entry == "*" {
+                return true;
+            }
+            let (entry_host, entry_port) = if let Some(rest) = entry.strip_prefix('[') {
+                let (host, after) = rest.split_once(']').unwrap_or((rest, ""));
+                let port = after.strip_prefix(':').and_then(|value| value.parse().ok());
+                (host, port)
+            } else if entry.matches(':').count() == 1 {
+                let (host, value) = entry.split_once(':').unwrap_or((&entry, ""));
+                let port = if value.is_empty() {
+                    None
+                } else {
+                    match value.parse::<u16>() {
+                        Ok(port) => Some(port),
+                        Err(_) => return false,
+                    }
+                };
+                (host, port)
             } else {
-                match value.parse::<u16>() {
-                    Ok(port) => Some(port),
-                    Err(_) => return false,
-                }
+                (entry.as_str(), None)
             };
-            (host, port)
-        } else {
-            (entry.as_str(), None)
-        };
-        if entry_port.is_some_and(|configured| configured != port) {
-            return false;
-        }
-        let entry_host = entry_host.trim_start_matches('.');
-        host == entry_host || host.ends_with(&format!(".{entry_host}"))
-    })
+            if entry_port.is_some_and(|configured| configured != port) {
+                return false;
+            }
+            let entry_host = entry_host.trim_start_matches('.');
+            host == entry_host || host.ends_with(&format!(".{entry_host}"))
+        })
 }
 
 fn proxy_for_host(host: &str, port: u16) -> Result<Option<url::Url>, String> {
@@ -559,8 +579,7 @@ fn proxy_credentials(proxy: &url::Url) -> Result<Option<(Vec<u8>, Vec<u8>)>, Str
 }
 
 async fn connect_via_proxy(proxy: &url::Url, host: &str, port: u16) -> Result<TcpStream, String> {
-    let proxy_host =
-        parsed_host(proxy).ok_or_else(|| "proxy URL is missing host".to_string())?;
+    let proxy_host = parsed_host(proxy).ok_or_else(|| "proxy URL is missing host".to_string())?;
     let proxy_port = proxy.port().unwrap_or(match proxy.scheme() {
         "socks" | "socks5" | "socks5h" => 1080,
         _ => 8080,
@@ -666,7 +685,11 @@ async fn socks5_connect(
             stream.read_exact(&mut len).await.map_err(io_err)?;
             len[0] as usize
         }
-        other => return Err(format!("SOCKS5 proxy returned unknown address type: {other}")),
+        other => {
+            return Err(format!(
+                "SOCKS5 proxy returned unknown address type: {other}"
+            ))
+        }
     };
     let mut discard = vec![0u8; addr_len + 2];
     stream.read_exact(&mut discard).await.map_err(io_err)?;
@@ -712,8 +735,8 @@ async fn open_ws(endpoint: &ServerEndpoint, ws_token: &str) -> Result<WsStream, 
     let url = ws_url(&endpoint.server_url, ws_token)?;
     let parsed = url::Url::parse(&url)
         .map_err(|error| ConnectionError::Other(format!("invalid server URL: {error}")))?;
-    let host = parsed_host(&parsed)
-        .ok_or_else(|| ConnectionError::from("server URL is missing host"))?;
+    let host =
+        parsed_host(&parsed).ok_or_else(|| ConnectionError::from("server URL is missing host"))?;
     let port = parsed
         .port_or_known_default()
         .ok_or_else(|| ConnectionError::from("server URL is missing port"))?;
@@ -1044,7 +1067,11 @@ async fn ingest<R: tauri::Runtime>(
 
     #[cfg(not(desktop))]
     {
-        if *conn.state.dnd_active.read().await {
+        let dnd = {
+            let config = conn.state.config.read().await;
+            crate::dnd::manager::is_effective(&config.dnd)
+        };
+        if dnd {
             tracing::info!("DND active, suppressing OS notification: {}", event.title);
             return;
         }
@@ -1341,6 +1368,7 @@ async fn run_session<R: tauri::Runtime>(
         .await
         .insert(server_id.to_string(), feedback_wake);
     let mut server_supports_feedback = false;
+    let mut server_supports_api_token_rotation = false;
 
     loop {
         let next = tokio::select! {
@@ -1376,6 +1404,9 @@ async fn run_session<R: tauri::Runtime>(
                         server_supports_feedback = capabilities
                             .iter()
                             .any(|capability| capability == CAP_NOTIFICATION_FEEDBACK);
+                        server_supports_api_token_rotation = capabilities
+                            .iter()
+                            .any(|capability| capability == CAP_API_TOKEN_ROTATION);
                         tracing::info!(
                             "server hello at {server_time}, missed={missed_events}, capabilities={capabilities:?}"
                         );
@@ -1444,6 +1475,50 @@ async fn run_session<R: tauri::Runtime>(
                                 serde_json::to_string(&ack).unwrap_or_default().into(),
                             ))
                             .await;
+                    }
+                    ServerMessage::ApiTokenRotated {
+                        rotation_id,
+                        api_token,
+                        expires_at,
+                        old_token_grace_seconds,
+                        ..
+                    } => {
+                        if !server_supports_api_token_rotation {
+                            tracing::warn!(
+                                "ignoring API token rotation without capability negotiation"
+                            );
+                            continue;
+                        }
+                        if rotation_id.trim().is_empty() || api_token.trim().is_empty() {
+                            return Err(
+                                "invalid API token rotation: empty rotation_id or api_token".into(),
+                            );
+                        }
+                        let expiry = chrono::DateTime::parse_from_rfc3339(&expires_at)
+                            .map_err(|error| format!("invalid API token expiry: {error}"))?;
+                        if expiry <= Local::now() {
+                            return Err("rotated API token is already expired".into());
+                        }
+                        apply_api_token_rotation(&conn.state, &server_id, api_token).await?;
+                        let ack = ClientMessage::ApiTokenRotationAck {
+                            v: 1,
+                            rotation_id: rotation_id.clone(),
+                        };
+                        write
+                            .send(tokio_tungstenite::tungstenite::Message::Text(
+                                serde_json::to_string(&ack)
+                                    .map_err(|error| error.to_string())?
+                                    .into(),
+                            ))
+                            .await
+                            .map_err(|error| {
+                                format!("ws API token rotation ack failed: {error}")
+                            })?;
+                        tracing::info!(
+                            rotation_id,
+                            old_token_grace_seconds,
+                            "API token rotated and persisted"
+                        );
                     }
                     ServerMessage::Ping { ts, .. } => {
                         let pong = ClientMessage::Pong { v: 1, ts };

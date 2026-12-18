@@ -4,8 +4,8 @@
 
 ## 1. 约定与通道
 
-- 所有 JSON 消息包含 `"v": 1`。
-- 所有时间使用 RFC 3339，带时区偏移。
+- 所有 WSS JSON 消息包含数值字段 `"v": 1`；厂商数据消息中的值按通道要求编码，见第 9 节。
+- 事件时间和 `occurred_at` 等时间字段使用带时区偏移的 RFC 3339；心跳 `ts` 使用 Unix 秒时间戳。
 - 客户端只接受 `wss://` 服务端地址，不接受明文 `ws://`；私有 CA 可按服务端导入。
 - WebSocket 地址为 `wss://<server>/api/v1/ws`。
 - 握手阶段仍可使用 HTTP 101/401/403/429/500；升级成功后，业务结果通过 JSON 消息表达。
@@ -110,6 +110,39 @@ PC 可省略 `push_provider` 和 `push_token`。推送 Token 尚未就绪时可�
 
 `user` 可省略。注册成功后，服务端直接认证并绑定**当前连接**，随后进入正常 `hello` 流程；客户端无需关闭后重连。`ws_token` 保存给后续重连使用。
 
+### 3.4 API Token 定期轮换
+
+为避免长期使用的 `api_token` 到期后必须重新认证，支持 `api_token_rotation` capability 的双方可以在已绑定连接上定期轮换用户级 Token。该能力只作用于 `api_token`，不会改变 `device_id`、`ws_token` 或当前连接。
+
+1. 双方在 `hello.capabilities` 中声明 `api_token_rotation`，只有交集包含该能力时才启用。
+2. 服务端在旧 Token 到期前主动发送 `api_token_rotated`。轮换周期由服务端决定，客户端不需要定时猜测。
+3. 新 Token 签发后立即有效，旧 Token 在 `old_token_grace_seconds` 指定的宽限期内继续有效，用于处理并发请求和短暂断线。
+4. 客户端校验消息并**先持久化新 Token，再发送 ACK**。不得在日志中记录 Token。
+5. 服务端收到 ACK 后完成本次轮换记录。宽限期结束后，旧 Token 必须失效。
+
+服务端推送示例：
+
+```json
+{
+  "v": 1,
+  "type": "api_token_rotated",
+  "rotation_id": "rot_550e8400-e29b-41d4-a716-446655440000",
+  "api_token": "dnp_new...",
+  "expires_at": "2026-12-18T18:00:00+08:00",
+  "old_token_grace_seconds": 30
+}
+```
+
+客户端确认：
+
+```json
+{ "v": 1, "type": "api_token_rotation_ack", "rotation_id": "rot_550e8400-e29b-41d4-a716-446655440000" }
+```
+
+`rotation_id` 是本次轮换的唯一标识，ACK 不携带新 Token。重复轮换消息应保持幂等并可重复 ACK。`expires_at` 是新 Token 的 RFC 3339 到期时间；空 Token、空轮换 ID、非法时间或已经过期的 Token 不得替换本地凭证，也不得 ACK。下次认证或重新注册时使用最新保存的 `api_token`。
+
+不支持该 capability 的旧客户端或旧服务端继续使用原有到期重认证流程，不需要断开连接。该扩展向后兼容，协议版本仍为 v1。
+
 ## 4. 重连、心跳与补拉
 
 ### 4.1 已注册设备重连
@@ -128,7 +161,7 @@ wss://<server>/api/v1/ws?token=<ws_token>
   "type": "hello",
   "server_time": "2026-12-10T12:00:00+08:00",
   "missed_events": 2,
-  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+  "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"]
 }
 ```
 
@@ -139,8 +172,8 @@ wss://<server>/api/v1/ws?token=<ws_token>
   "v": 1,
   "type": "hello",
   "platform": "windows",
-  "app_version": "0.1.0",
-  "capabilities": ["notification_feedback", "backfill_state", "expiration"]
+  "app_version": "X.Y.Z",
+  "capabilities": ["notification_feedback", "backfill_state", "expiration", "api_token_rotation"]
 }
 ```
 
@@ -189,7 +222,7 @@ wss://<server>/api/v1/ws?token=<ws_token>
 
 ## 5. 实时通知与回执
 
-通知的 `type`、`title`、`tag`、`description`、`body`、`url` 展示字段全部可选，详见使用手册[通知展示字段协议](user-guide.zh-CN.md#通知展示字段协议)。
+通知的 `type`、`title`、`tag`、`tags`、`description`、`body`、`url` 展示字段全部可选，详见使用手册[通知展示字段协议](user-guide.zh-CN.md#通知展示字段协议)。
 
 服务端通过已绑定设备的 WSS 下发：
 
@@ -204,6 +237,7 @@ wss://<server>/api/v1/ws?token=<ws_token>
     "type": "pull_request",
     "title": "PR #42 opened",
     "tag": "GitHub",
+    "tags": ["code-review", "backend"],
     "description": "A new pull request is ready for review.",
     "body": "feat: add mobile support",
     "severity": "Info",
@@ -217,7 +251,16 @@ wss://<server>/api/v1/ws?token=<ws_token>
 }
 ```
 
-`source` 为 `GitHub`、`GitLab`、`Bitbucket`、`Custom`、`Poll`、`Timer`、`Pomodoro`、`System`、`Hook`。`severity` 为 `Info`、`Warning`、`Critical`。WS 通道的 `raw_payload` 恒为 `null`。
+`source` 的无负载变体使用字符串：`GitHub`、`GitLab`、`Bitbucket`、`Custom`、`Timer`、`Pomodoro`、`System`。`Poll` 和 `Hook` 携带上下文字段，使用外部标签对象：
+
+```json
+{ "Poll": { "endpoint_name": "Team alerts" } }
+{ "Hook": { "cli_name": "Kimi Code" } }
+```
+
+`severity` 为 `Info`、`Warning`、`Critical`。WS 通道的 `raw_payload` 恒为 `null`。
+
+`tag` 是向后兼容的单标签字段，`tags` 是可选的完整多标签数组。新客户端按 `tag` 后接 `tags` 的顺序展示，去除空字符串并去重；旧客户端会忽略 `tags`，仍只显示 `tag`。新服务端建议同时写入第一个 `tag` 和完整 `tags`，以兼顾新旧客户端。该扩展不改变协议版本。
 
 `expires_at` 到期后，事件仍入库和同步待办，但不再弹窗、发声、滚动字幕或生成系统提醒。`device_state` 主要由补拉使用；当前设备已有 `opened_at` 或 `closed_at` 时仍入库，但不再强提醒。
 
@@ -398,6 +441,12 @@ sequenceDiagram
     Server-->>App: hello（server_time，missed_events，capabilities）
     App-->>Server: hello（platform，app_version，capabilities）
 
+    opt 双方支持 api_token_rotation
+        Server-->>App: api_token_rotated（rotation_id，新 api_token，expires_at，旧 Token 宽限期）
+        App->>App: 校验并持久化新 api_token
+        App-->>Server: api_token_rotation_ack（rotation_id）
+    end
+
     opt missed_events > 0
         App->>Server: catch_up（request_id，device_id，since）
         Server-->>App: events（相同 request_id，按时间升序，最多 200 条）
@@ -453,4 +502,4 @@ curl -X POST localhost:3930/push \
   -d '{"title":"Deploy finished","body":"Build #42 passed","severity":"Info","expires_at":"2027-01-01T12:00:00+08:00"}'
 ```
 
-Rust demo 使用内存设备和事件存储，覆盖认证、注册、当前连接绑定、补拉、通知、回执和过期处理。它不实现生产级持久化、真实 FCM/APNs 或国内厂商云端密钥。其他语言示例位于 `docs/examples/remote-server/`，仅用于本地联调。
+Rust demo 使用内存设备和事件存储，覆盖认证、注册、当前连接绑定、补拉、通知、回执、过期处理和 API Token 定期轮换。默认每 300 秒轮换一次，可用 `DEMO_API_TOKEN_ROTATE_SECS` 调整，设为 `0` 关闭；测试时可设为 `1` 快速观察 `api_token_rotated` 与 ACK。它不实现生产级持久化、真实 FCM/APNs 或国内厂商云端密钥。其他语言示例位于 `docs/examples/remote-server/`，仅覆盖基础本地联调流程。

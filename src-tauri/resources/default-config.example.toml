@@ -12,8 +12,9 @@
 
 [general]
 # language = "zh"            # 界面语言："zh" | "en"
-# mode = "push"              # 通知来源模式："push" | "pull" | "both"
 # run_on_startup = true      # 开机自启
+# minimize_to_tray = true    # 最小化到托盘
+# close_to_tray = true       # 关闭主窗口时隐藏到托盘
 
 # 告警服务器（长连推送，协议见 docs/protocol-v1.md；仅支持 HTTPS/WSS）
 [server]
@@ -44,15 +45,20 @@
 
 # 待办任务
 [todo]
-# pull_enabled = true
-# push_enabled = true
-# push_port = 3928
+# auto_add = true            # 接收到待办通知时自动加入待办列表
 
-# 预置一个待办拉取端点（可写多个 [[todo.pull_endpoints]]）
-# [[todo.pull_endpoints]]
+# 通知轮询；待办轮询也统一使用这里的端点
+[poll]
+# enabled = true
+
+# 预置一个轮询端点（可写多个 [[poll.endpoints]]）
+# [[poll.endpoints]]
 # id = "team-todos"
 # name = "Team Todo API"
 # url = "https://todo.example.com/api/todos"
 # interval_secs = 3600
+# timeout_secs = 30
 # method = "GET"             # "GET" | "POST"
 # headers = { Authorization = "Bearer ..." }
+# body = ""                 # 可选请求体
+# enabled = true

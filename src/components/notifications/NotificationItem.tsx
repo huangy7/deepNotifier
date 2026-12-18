@@ -1,4 +1,4 @@
-import { memo, useEffect } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   Github,
   Gitlab,
@@ -19,7 +19,7 @@ import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/Button";
 import { useI18n } from "@/i18n";
 import { usePlatform } from "@/hooks/usePlatform";
-import { notificationFieldStyle } from "@/lib/notificationStyle";
+import { notificationFieldStyle, notificationTags } from "@/lib/notificationStyle";
 import type { NotificationEvent, NotificationSource } from "@/types";
 
 function getSourceLabel(source: NotificationSource) {
@@ -88,7 +88,7 @@ function SeverityBadge({ severity }: { severity: NotificationEvent["severity"] }
 function PopupStateBadge({ event }: { event: NotificationEvent }) {
   const t = useI18n();
   const state = event.device_state;
-  if (!state?.popup_shown) return null;
+  if (!state?.popup_shown && !state?.opened_at) return null;
   const viewed = Boolean(state.opened_at);
 
   return (
@@ -128,6 +128,7 @@ export const NotificationItem = memo(function NotificationItem({
   onOpen?: (event: NotificationEvent) => void;
 }) {
   const s = severityStyles[event.severity];
+  const tags = notificationTags(event);
 
   return (
     <div
@@ -155,7 +156,7 @@ export const NotificationItem = memo(function NotificationItem({
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-medium text-text truncate">
-              {event.title || event.tag || event.type || getSourceLabel(event.source)}
+              {event.title || tags[0] || event.type || getSourceLabel(event.source)}
             </span>
             <SeverityBadge severity={event.severity} />
             <PopupStateBadge event={event} />
@@ -192,13 +193,18 @@ export function NotificationDetailDialog({
   event,
   onClose,
   isMobile = false,
+  windowDraggable = false,
+  dialogDraggable = false,
 }: {
   event: NotificationEvent;
   onClose: () => void;
   isMobile?: boolean;
+  windowDraggable?: boolean;
+  dialogDraggable?: boolean;
 }) {
   const t = useI18n();
-  const title = event.title.trim() || event.tag?.trim() || event.type?.trim() || t.notification.untitled;
+  const tags = notificationTags(event);
+  const title = event.title.trim() || tags[0] || event.type?.trim() || t.notification.untitled;
   const description = event.description?.trim();
   const body = event.body.trim();
   const priority = {
@@ -206,6 +212,61 @@ export function NotificationDetailDialog({
     Warning: { label: t.notification.priorityMedium, className: "bg-amber-50 text-amber-700" },
     Critical: { label: t.notification.priorityHigh, className: "bg-red-dim text-red" },
   }[event.severity];
+  const [dialogOffset, setDialogOffset] = useState({ x: 0, y: 0 });
+  const dragState = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    baseLeft: number;
+    baseTop: number;
+    width: number;
+    height: number;
+  } | null>(null);
+
+  const startDialogDrag = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    if (!dialogDraggable || pointerEvent.button !== 0) return;
+    const dialog = pointerEvent.currentTarget.closest("section");
+    if (!dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    dragState.current = {
+      pointerId: pointerEvent.pointerId,
+      startX: pointerEvent.clientX,
+      startY: pointerEvent.clientY,
+      originX: dialogOffset.x,
+      originY: dialogOffset.y,
+      baseLeft: rect.left - dialogOffset.x,
+      baseTop: rect.top - dialogOffset.y,
+      width: rect.width,
+      height: rect.height,
+    };
+    pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId);
+    pointerEvent.preventDefault();
+  };
+
+  const moveDialog = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragState.current;
+    if (!drag || drag.pointerId !== pointerEvent.pointerId) return;
+    const nextX = drag.originX + pointerEvent.clientX - drag.startX;
+    const nextY = drag.originY + pointerEvent.clientY - drag.startY;
+    const minX = 8 - drag.baseLeft;
+    const maxX = window.innerWidth - drag.baseLeft - drag.width - 8;
+    const minY = 8 - drag.baseTop;
+    const maxY = window.innerHeight - drag.baseTop - drag.height - 8;
+    setDialogOffset({
+      x: Math.min(Math.max(nextX, minX), Math.max(minX, maxX)),
+      y: Math.min(Math.max(nextY, minY), Math.max(minY, maxY)),
+    });
+  };
+
+  const stopDialogDrag = (pointerEvent: React.PointerEvent<HTMLDivElement>) => {
+    if (dragState.current?.pointerId !== pointerEvent.pointerId) return;
+    dragState.current = null;
+    if (pointerEvent.currentTarget.hasPointerCapture(pointerEvent.pointerId)) {
+      pointerEvent.currentTarget.releasePointerCapture(pointerEvent.pointerId);
+    }
+  };
 
   useEffect(() => {
     const handleKeyDown = (keyboardEvent: KeyboardEvent) => {
@@ -226,13 +287,29 @@ export function NotificationDetailDialog({
           ? "rounded-t-2xl"
           : "max-w-[720px] rounded-xl border border-border-subtle shadow-xl",
       )}
-      style={isMobile ? { paddingBottom: "env(safe-area-inset-bottom)" } : undefined}
+      style={{
+        paddingBottom: isMobile ? "env(safe-area-inset-bottom)" : undefined,
+        transform: dialogDraggable
+          ? `translate(${dialogOffset.x}px, ${dialogOffset.y}px)`
+          : undefined,
+      }}
     >
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6">
         {isMobile && <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-border-default" />}
         <header>
           <div className="flex items-center gap-3">
-            <div data-tauri-drag-region="deep" className="flex min-w-0 flex-1 cursor-move items-center gap-3">
+            <div
+              data-tauri-drag-region={windowDraggable ? "deep" : undefined}
+              className={cn(
+                "flex min-w-0 flex-1 items-center gap-3",
+                (windowDraggable || dialogDraggable) && "cursor-move",
+              )}
+              style={{ touchAction: dialogDraggable ? "none" : undefined }}
+              onPointerDown={startDialogDrag}
+              onPointerMove={moveDialog}
+              onPointerUp={stopDialogDrag}
+              onPointerCancel={stopDialogDrag}
+            >
               <span
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-accent-dim text-accent"
                 style={notificationFieldStyle(event.styles?.type)}
@@ -257,15 +334,16 @@ export function NotificationDetailDialog({
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-2">
-            {event.tag?.trim() && (
+            {tags.map((tag) => (
               <span
+                key={tag}
                 className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-3 py-1 text-xs font-medium text-violet-700"
                 style={notificationFieldStyle(event.styles?.tag)}
               >
                 <Tag size={12} />
-                {event.tag.trim()}
+                {tag}
               </span>
-            )}
+            ))}
             <h3
               className={cn(
                 "min-w-0 break-words text-xl font-semibold leading-7 tracking-tight text-text",
@@ -360,7 +438,12 @@ export function NotificationDetailSheet({
         className="absolute inset-0 bg-black/40"
         onClick={onClose}
       />
-      <NotificationDetailDialog event={event} onClose={onClose} isMobile={isMobile} />
+      <NotificationDetailDialog
+        event={event}
+        onClose={onClose}
+        isMobile={isMobile}
+        dialogDraggable={!isMobile}
+      />
     </div>
   );
 }

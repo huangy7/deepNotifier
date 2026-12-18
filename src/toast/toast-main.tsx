@@ -5,6 +5,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { NotificationDetailDialog } from "@/components/notifications/NotificationItem";
 import { I18nProvider } from "@/i18n/I18nProvider";
 import { api } from "@/lib/tauri";
+import { notificationTags } from "@/lib/notificationStyle";
 import type { NotificationEvent } from "@/types";
 import detailStyleUrl from "../index.css?url";
 
@@ -23,6 +24,7 @@ interface ToastItemView {
   type?: string;
   title: string;
   tag?: string;
+  tags?: string[];
   description?: string;
   body: string;
   severity: Severity;
@@ -99,6 +101,7 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const action = toast.action;
+  const tags = notificationTags(toast);
 
   const performAction = async (event: React.MouseEvent, kind: "install" | "later" | "never") => {
     event.stopPropagation();
@@ -170,7 +173,7 @@ function ToastCard({ toast, opacity }: { toast: ToastItemView; opacity: number }
               textOverflow: "ellipsis",
             }}
           >
-            {toast.title || toast.tag || toast.type || "Notification"}
+            {toast.title || tags[0] || toast.type || "Notification"}
           </span>
           <button
             onClick={(event) => {
@@ -334,7 +337,7 @@ function Toasts() {
         <link rel="stylesheet" href={detailStyleUrl} onLoad={() => setDetailStyleReady(true)} />
         {detailStyleReady && (
           <div style={{ width: "100vw", height: "100vh", background: "transparent", display: "flex", alignItems: "center", justifyContent: "center", visibility: detailReady ? "visible" : "hidden" }}>
-            <NotificationDetailDialog event={detail} onClose={closeDetail} />
+            <NotificationDetailDialog event={detail} onClose={closeDetail} windowDraggable />
           </div>
         )}
       </I18nProvider>
