@@ -2,20 +2,16 @@
 
 set -euo pipefail
 
-# build-release.sh [path/to/deploy.local | path/to/defaults.toml]
+# build-release.sh [path/to/deploy.local | path/to/defaults.toml] [extra tauri build args...]
 # A deployment directory contains client.toml and optional updater.json.
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 UPDATER_BUILD_CONFIG=""
 DEPLOYMENT_DIR=""
 
-if (( $# > 1 )); then
-    echo "Usage: $0 [path/to/deploy.local | path/to/defaults.toml]" >&2
-    exit 2
-fi
-
-if (( $# == 1 )); then
+if (( $# >= 1 )); then
     INPUT="$1"
+    shift
     if [[ ! -e "$INPUT" ]]; then
         echo "Deployment config not found: $INPUT" >&2
         exit 1
@@ -64,7 +60,9 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cd "$PROJECT_DIR"
 
 if [[ -n "$UPDATER_BUILD_CONFIG" ]]; then
-    npm run tauri build -- --config "$UPDATER_BUILD_CONFIG"
+    npm run tauri build -- --config "$UPDATER_BUILD_CONFIG" "$@"
+elif (( $# > 0 )); then
+    npm run tauri build -- "$@"
 else
     npm run tauri build
 fi
