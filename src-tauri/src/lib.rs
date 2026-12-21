@@ -524,6 +524,16 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(not(mobile))]
             let _ = (&app, &event);
+            // Clicking the Dock icon after the window was hidden via hide().
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows, .. } = event {
+                if !has_visible_windows {
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
             // The OS suspends app sockets in the background; reconnect when
             // the app returns to the foreground.
             #[cfg(mobile)]
